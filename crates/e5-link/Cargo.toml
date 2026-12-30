@@ -1,0 +1,20 @@
+[package]
+name = "e5-link"
+description = "Home Assistant link over the ESPHome native API"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+e5-core.workspace = true
+e5-display.workspace = true
+e5-hal.workspace = true
+e5-time.workspace = true
+snow.workspace = true
+getrandom.workspace = true

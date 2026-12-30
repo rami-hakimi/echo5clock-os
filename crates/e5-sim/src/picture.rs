@@ -5,13 +5,14 @@
 
 use e5_core::panel::View;
 use e5_hal::{Button, Finding, MicState, SpeakerPolicy};
+use e5_net::State;
 use e5_time::Trust;
 
 use crate::canvas::Canvas;
 use crate::sim::Sim;
 
 pub const WIDTH: usize = 900;
-pub const HEIGHT: usize = 620;
+pub const HEIGHT: usize = 676;
 
 const CENTRE: (f32, f32) = (450.0, 235.0);
 const PITCH: f32 = 20.0;
@@ -37,7 +38,7 @@ const DEVICE_BUTTONS: [(Target, f32, f32, &str); 4] = [
 ];
 const BUTTON_RADIUS: (f32, f32) = (22.0, 14.0);
 
-const CONTROLS: [(&str, &str); 12] = [
+const CONTROLS: [(&str, &str); 16] = [
     ("Alarm +1 min", "@alarm"),
     ("Timer 90 s", "timer 90"),
     ("Message", "message Hello from Echo5Clock OS"),
@@ -50,10 +51,14 @@ const CONTROLS: [(&str, &str); 12] = [
     ("Time sync", "sync"),
     ("Next board", "@board"),
     ("Mute fault", "mute broken"),
+    ("Wi-Fi setup", "wifi setup"),
+    ("Router on/off", "@router"),
+    ("New Wi-Fi password", "wifi password new"),
+    ("Crash the link", "link crash"),
 ];
 
 fn control_box(i: usize) -> (i32, i32, i32, i32) {
-    (20 + (i % 4) as i32 * 217, 512 + (i / 4) as i32 * 34, 209, 28)
+    (20 + (i % 4) as i32 * 217, 534 + (i / 4) as i32 * 34, 209, 28)
 }
 
 /// What is at a point of the window.
@@ -158,16 +163,29 @@ fn status(c: &mut Canvas, sim: &Sim) {
     };
     let View { level, sound, .. } = &sim.view;
     let wanted = sound.map_or("none".into(), |s| format!("{s:?} tone"));
+    let wifi = match sim.home.wifi.state() {
+        State::NotSetUp => "not set up".into(),
+        State::Joining => "connecting".into(),
+        State::Online => "connected".into(),
+        State::Waiting(why) => format!("{why}").to_lowercase(),
+        State::Setup => sim.home.page().map_or("setup is open".into(), |a| format!("setup at {a}")),
+    };
+    let link = match &sim.home.link {
+        Some(link) => format!("{} connected", link.joined()),
+        None => "off".into(),
+    };
     let left = [
         format!("Time: {trust}"),
         format!("Next alarm: {next}"),
         format!("Light: {lux}, level {level}"),
-        format!("Microphone: {mic}"),
+        format!("Microphone: {mic}{}", if sim.home.talk.is_listening() { ", listening" } else { "" }),
+        format!("Wi-Fi: {wifi}"),
     ];
     let right = [
         format!("Volume: {}", panel.volume()),
         format!("Display chip: {display}"),
         format!("Sound wanted: {wanted}"),
+        format!("Home Assistant: {link}"),
         sim.note.clone(),
     ];
     for (x, lines) in [(20, left), (470, right)] {
@@ -175,7 +193,7 @@ fn status(c: &mut Canvas, sim: &Sim) {
             c.text((x, 424 + i as i32 * 17), 2, line, 0xc4_cad0);
         }
     }
-    c.text((20, 492), 2, &format!("Speaker off: {speaker}"), 0xe0_b060);
+    c.text((20, 510), 2, &format!("Speaker off: {speaker}"), 0xe0_b060);
 }
 
 #[cfg(test)]
@@ -196,7 +214,7 @@ mod tests {
 
     #[test]
     fn text_fits_the_window() {
-        let mut sim = Sim::new(1_767_605_940_000, None, None, false).unwrap();
+        let mut sim = Sim::new(1_767_605_940_000, None, None, false, crate::home::Options::default()).unwrap();
         for board in ["common", "other", "unknown"] {
             crate::command::run(&mut sim, &format!("board {board}")).unwrap();
             let c = draw(&sim);

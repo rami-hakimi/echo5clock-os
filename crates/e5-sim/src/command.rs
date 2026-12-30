@@ -5,6 +5,8 @@ use e5_core::{Days, Refused};
 use e5_display::HourMode;
 use e5_hal::mock::MockBoard;
 use e5_hal::{Button, MicState};
+use e5_link::Fault;
+use e5_net::{Network, Passphrase, Ssid};
 use e5_time::Civil;
 
 use crate::picture;
@@ -27,10 +29,18 @@ bright auto|1-255            display level
 powercut [LENGTH]            pull the plug, for a while
 board common|other|unknown   fit other hardware and restart
 display broken|ok            make display writes fail
+wifi on|off                  the simulated router
+wifi internet on|off         its connection to the internet
+wifi password new|old        someone changes the router's password
+wifi setup                   open Wi-Fi setup, as holding both volume buttons does
+wifi join NAME PASSWORD      choose a network in setup
+wifi status                  where the connection stands
+key                          the key to type into Home Assistant
+link crash|cut               make the Home Assistant link fail
 advance LENGTH               move time on
 show                         print the display
 snapshot FILE.png            save the window's picture
-expect time HH:MM | unknown | ringing | quiet | dark
+expect time HH:MM | unknown | ringing | quiet | dark | online | offline | listening | deaf
 quit";
 
 /// What the caller has to do after a command.
@@ -150,6 +160,16 @@ pub fn run(sim: &mut Sim, line: &str) -> Result<Outcome, String> {
                 _ => return Err("use broken or ok".into()),
             }
         }
+        "wifi" => reply = wifi(sim, rest)?,
+        "key" => reply = sim.home.key(),
+        "link" => {
+            let link = sim.home.link.as_ref().ok_or("the link is not running")?;
+            link.inject(match rest {
+                "crash" => Fault::Crash,
+                "cut" => Fault::Cut,
+                _ => return Err("use crash or cut".into()),
+            });
+        }
         "advance" => sim.advance(length(rest)?),
         "show" => reply = show(sim),
         "snapshot" => {
@@ -165,6 +185,67 @@ pub fn run(sim: &mut Sim, line: &str) -> Result<Outcome, String> {
         sim.save();
     }
     Ok(Outcome::Text(reply))
+}
+
+/// Runs in real time without a window, with commands from the terminal, until `quit`.
+pub fn run_typed(mut sim: Sim) -> Result<(), String> {
+    let (sender, typed) = std::sync::mpsc::channel();
+    std::thread::spawn(move || std::io::stdin().lines().map_while(Result::ok).try_for_each(|line| sender.send(line)));
+    let mut last = std::time::Instant::now();
+    let mut note = String::new();
+    loop {
+        for line in typed.try_iter() {
+            match run(&mut sim, &line) {
+                Ok(Outcome::Quit) => {
+                    sim.save();
+                    return Ok(());
+                }
+                Ok(Outcome::Text(text)) => println!("ok {}", text.trim_end()),
+                Err(e) => println!("error {e}"),
+            }
+        }
+        let passed = last.elapsed().as_millis() as u64;
+        last += std::time::Duration::from_millis(passed);
+        sim.advance(passed.min(60_000));
+        if sim.note != note {
+            note.clone_from(&sim.note);
+            println!("note {note}");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+fn wifi(sim: &mut Sim, what: &str) -> Result<String, String> {
+    let up = sim.uptime_ms;
+    let router = &mut sim.home.radio.points[0];
+    match what.split_once(' ').unwrap_or((what, "")) {
+        ("on", _) => router.on = true,
+        ("off", _) => router.on = false,
+        ("internet", state @ ("on" | "off")) => router.internet = state == "on",
+        ("password", "new") => router.password = "a new password".into(),
+        ("password", "old") => router.password = "correct horse".into(),
+        ("setup", _) => {
+            sim.home.open_setup(&mut sim.rt.panel, up)?;
+            let page = sim.home.page().map_or(String::new(), |a| format!("\npage http://{a}/"));
+            let code = sim.home.wifi.code().map_or("", |c| c.reveal());
+            return Ok(format!("code {code}{page}"));
+        }
+        ("join", rest) => {
+            let (name, password) = rest.split_once(' ').ok_or("use wifi join NAME PASSWORD")?;
+            let ssid = Ssid::new(name).ok_or("not a valid name")?;
+            let password = Passphrase::new(password).ok_or("a password has 8 to 63 characters")?;
+            let home = &mut sim.home;
+            if !home.wifi.choose(&mut home.radio, Network { ssid, password }, up) {
+                return Err("setup is not open".into());
+            }
+        }
+        ("status", _) => {
+            let problem = sim.home.wifi.problem().map_or(String::new(), |p| format!(", {p}"));
+            return Ok(format!("{:?}{problem}", sim.home.wifi.state()));
+        }
+        _ => return Err("unknown Wi-Fi command; type help".into()),
+    }
+    Ok(String::new())
 }
 
 fn number(text: &str) -> Result<u32, String> {
@@ -226,6 +307,10 @@ fn expect(sim: &Sim, what: &str) -> Result<(), String> {
         ("unknown", _) => (local.is_none(), format!("time is {local:?}")),
         ("ringing", _) => (sim.rt.panel.is_ringing(), "it is quiet".into()),
         ("quiet", _) => (!sim.rt.panel.is_ringing(), "it is ringing".into()),
+        ("online", _) => (sim.home.is_online(), format!("{:?}", sim.home.wifi.state())),
+        ("offline", _) => (!sim.home.is_online(), "it is online".into()),
+        ("listening", _) => (sim.home.talk.is_listening(), "the microphone is closed".into()),
+        ("deaf", _) => (!sim.home.talk.is_listening(), "the microphone is open".into()),
         ("dark", _) => (dark, "the display is lit".into()),
         _ => return Err("unknown expectation".into()),
     };
@@ -237,12 +322,114 @@ mod tests {
     use super::*;
 
     fn sim() -> Sim {
-        Sim::new(1_767_605_940_000, None, None, false).unwrap()
+        Sim::new(1_767_605_940_000, None, None, false, crate::home::Options::default()).unwrap()
     }
 
     #[test]
     fn the_demo_script_passes() {
         run_script(&mut sim(), include_str!("../scripts/tour.txt")).unwrap();
+    }
+
+    #[test]
+    fn the_network_script_passes() {
+        run_script(&mut sim(), include_str!("../scripts/network.txt")).unwrap();
+    }
+
+    /// A clock that Home Assistant can reach, and a wait in real time, as real sockets need.
+    fn linked() -> Sim {
+        let options = crate::home::Options {
+            link: Some(([127, 0, 0, 1], 0).into()),
+            online: true,
+            ..crate::home::Options::default()
+        };
+        let mut s = Sim::new(1_767_605_940_000, None, None, false, options).unwrap();
+        s.advance(5_000);
+        assert!(s.home.link.is_some());
+        s
+    }
+
+    #[test]
+    fn a_crashing_link_never_stops_the_alarm() {
+        let mut s = linked();
+        run(&mut s, "time 2026-01-05 06:58").unwrap();
+        run(&mut s, "alarm 07:00 daily").unwrap();
+        let mut crashes = 0;
+        for _ in 0..1300 {
+            s.advance(100);
+            if s.home.link.as_ref().is_some_and(e5_link::Server::is_running) {
+                run(&mut s, "link crash").unwrap();
+                let started = std::time::Instant::now();
+                while s.home.link.as_ref().is_some_and(e5_link::Server::is_running) {
+                    assert!(started.elapsed().as_secs() < 10);
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                crashes += 1;
+            }
+        }
+        run(&mut s, "expect ringing").unwrap();
+        run(&mut s, "expect time 07:00").unwrap();
+        assert!((5..=8).contains(&crashes), "restarted with growing pauses, {crashes} times");
+        assert!(s.home.link_service.failures() >= 5);
+    }
+
+    #[test]
+    fn losing_wifi_closes_the_link() {
+        let mut s = linked();
+        run(&mut s, "wifi off").unwrap();
+        s.advance(1000);
+        assert!(s.home.link.is_none());
+        run(&mut s, "wifi on").unwrap();
+        s.advance(5000);
+        assert!(s.home.link.is_some());
+    }
+
+    #[test]
+    fn damaged_secrets_never_stop_the_clock() {
+        let folder = std::env::temp_dir().join(format!("e5-secrets-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("clock.secrets");
+        let start = || {
+            let options = crate::home::Options { secrets: Some(path.clone()), ..crate::home::Options::default() };
+            let mut s = Sim::new(1_767_605_940_000, None, None, false, options).unwrap();
+            s.advance(100);
+            s
+        };
+        let key = start().home.key();
+        assert_eq!(start().home.key(), key, "kept");
+        let good = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, format!("{good}wifi 48 zz\n")).unwrap();
+        let s = start();
+        assert!(s.home.key() == key && s.note.contains("damaged"), "the readable part is used");
+        assert!(folder.join("clock.damaged-secrets").exists());
+        assert!(!start().note.contains("damaged"), "reported once");
+        for bad in [&b"\xff\x00rubbish"[..], b"", b"echo5clock-secrets 1\nlink short\n"] {
+            std::fs::write(&path, bad).unwrap();
+            let s = start();
+            assert!(s.home.key() != key && s.note.contains("damaged"));
+            assert_eq!(start().home.key(), s.home.key());
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn only_this_computer_is_served() {
+        for (link, page) in [(Some(([0, 0, 0, 0], 0).into()), None), (None, Some(([192, 168, 1, 5], 80).into()))] {
+            let options = crate::home::Options { link, page, ..crate::home::Options::default() };
+            assert!(Sim::new(0, None, None, false, options).is_err());
+        }
+    }
+
+    #[test]
+    fn secrets_stay_out_of_settings_notes_and_the_status() {
+        let mut s = linked();
+        let mut seen = s.rt.panel.settings(0).to_text();
+        for line in ["wifi status", "wifi off", "advance 5", "wifi on", "advance 60", "alarms", "show"] {
+            if let Outcome::Text(text) = run(&mut s, line).unwrap() {
+                seen += &text;
+            }
+            seen += &s.note;
+        }
+        assert!(!seen.contains("correct horse") && !seen.contains(&s.home.key()));
     }
 
     #[test]

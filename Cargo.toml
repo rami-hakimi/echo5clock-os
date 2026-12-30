@@ -16,9 +16,16 @@ e5-time = { path = "crates/e5-time" }
 e5-core = { path = "crates/e5-core" }
 e5-hal = { path = "crates/e5-hal" }
 e5-update = { path = "crates/e5-update" }
+e5-link = { path = "crates/e5-link" }
+e5-net = { path = "crates/e5-net" }
+e5-audio = { path = "crates/e5-audio" }
 # Third-party. Reasons and licences: docs/provenance.md.
 ed25519-dalek = { version = "=3.0.0", default-features = false }
 sha2 = { version = "=0.11.1", default-features = false }
+snow = { version = "=0.10.3", default-features = false, features = [
+    "default-resolver", "use-chacha20poly1305", "use-curve25519", "use-sha2", "use-getrandom", "std",
+] }
+getrandom = { version = "=0.4.4", default-features = false }
 minifb = { version = "=0.29.1", default-features = false }
 
 [workspace.lints.rust]

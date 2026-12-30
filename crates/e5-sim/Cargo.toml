@@ -17,6 +17,9 @@ e5-time.workspace = true
 e5-core.workspace = true
 e5-hal.workspace = true
 e5-update.workspace = true
+e5-link.workspace = true
+e5-net.workspace = true
+e5-audio.workspace = true
 minifb = { workspace = true, optional = true }
 
 [features]

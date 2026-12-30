@@ -8,6 +8,8 @@ use e5_hal::mock::{MockBoard, MockControls, MockPanel};
 use e5_hal::{Button, ButtonEvent, detect};
 use e5_time::{PosixTz, Source};
 
+use crate::home::{Home, Options};
+
 /// Longest step while time is moved on by hand.
 const STEP_MS: u64 = 100;
 /// The build date as a lower limit for any time: 2026-01-01.
@@ -23,6 +25,8 @@ pub struct Sim {
     pub controls: MockControls,
     /// Mock board.
     pub board: MockBoard,
+    /// Wi-Fi, setup page, Home Assistant and voice.
+    pub home: Home,
     /// Milliseconds since the simulated device started.
     pub uptime_ms: u64,
     /// The true time when it started.
@@ -39,7 +43,13 @@ pub struct Sim {
 
 impl Sim {
     /// Starts a device at a true time.
-    pub fn new(true_ms: i64, zone: Option<String>, state_file: Option<PathBuf>, cold: bool) -> Result<Self, String> {
+    pub fn new(
+        true_ms: i64,
+        zone: Option<String>,
+        state_file: Option<PathBuf>,
+        cold: bool,
+        home: Options,
+    ) -> Result<Self, String> {
         let mut note = String::from("Simulated hardware");
         let mut settings = Settings::default();
         if let Some(path) = state_file.as_ref().filter(|p| p.exists()) {
@@ -64,6 +74,7 @@ impl Sim {
             display: MockPanel::default(),
             controls: MockControls::default(),
             board,
+            home: Home::new(home)?,
             uptime_ms: 0,
             started_ms: true_ms,
             saved,
@@ -99,6 +110,11 @@ impl Sim {
         self.uptime_ms += ms;
         let (view, result) = self.rt.step(&mut self.display, &mut self.controls, self.uptime_ms);
         self.view = view;
+        let true_ms = self.true_ms();
+        self.home.step(&mut self.rt.panel, &mut self.controls, true_ms, self.uptime_ms, ms);
+        if let Some(note) = self.home.note.take() {
+            self.note = note;
+        }
         if let Err(e) = result {
             self.note = format!("Display: {e}");
         }
@@ -147,6 +163,7 @@ impl Sim {
 
     fn restart(&mut self) {
         let settings = Settings::from_text(&self.saved).map(|s| s.0).unwrap_or_default();
+        self.home.restart();
         self.display = MockPanel::default();
         self.controls.ring = e5_hal::Rgb::default();
         self.rt = Runtime::new(Panel::new(settings, FLOOR), detect(&self.board));

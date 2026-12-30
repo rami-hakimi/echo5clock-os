@@ -8,6 +8,7 @@
 """
 
 import argparse
+import concurrent.futures
 import json
 import pathlib
 import subprocess
@@ -64,10 +65,13 @@ def arm(target, qemu):
     messages = [json.loads(line) for line in built.splitlines() if line.startswith("{")]
     programs = [m["executable"] for m in messages if m.get("executable") and m["profile"]["test"]]
     prefix = ["wsl.exe", "-e"] if sys.platform == "win32" else []
-    total = 0
-    for program in programs:
+
+    def test(program):
         name = pathlib.Path(program).name.split("-")[0]
-        total += count(run(f"  {name} on {target}", *prefix, f"{qemu}/{ARM[target]}", in_linux(program)))
+        return count(run(f"  {name} on {target}", *prefix, f"{qemu}/{ARM[target]}", in_linux(program)))
+
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        total = sum(pool.map(test, programs))
     print(f"ok   {total} tests passed on {target}, emulated")
 
 

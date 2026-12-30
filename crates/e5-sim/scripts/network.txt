@@ -1,0 +1,76 @@
+# Network trouble. The clock and its alarms must not care.
+expect offline
+time 2026-01-05 06:58
+alarm 07:00 daily
+
+# No network at all: the alarm rings on time.
+advance 2m
+expect ringing
+hold action
+expect quiet
+
+# First setup. A wrong password leaves setup open; the right one closes it.
+wifi on
+wifi setup
+advance 3s
+show
+wifi join Home wrong password
+advance 5s
+wifi status
+expect offline
+wifi join Home correct horse
+advance 5s
+expect online
+
+# A power cut: dashes, then the time comes back by itself.
+powercut 5m
+expect unknown
+advance 5s
+expect online
+expect time 07:05
+
+# No internet: online, but the time stays unknown rather than guessed.
+wifi internet off
+powercut 1m
+advance 1m
+expect online
+expect unknown
+wifi internet on
+advance 61m
+expect time 08:08
+
+# The router is off overnight. The alarm still rings.
+wifi off
+advance 5s
+expect offline
+time 2026-01-06 06:59
+advance 1m
+expect ringing
+hold action
+wifi on
+advance 70s
+expect online
+
+# Someone changes the router's password. The clock keeps the old one and keeps going.
+wifi password new
+wifi off
+advance 1s
+wifi on
+advance 20m
+expect offline
+wifi status
+wifi password old
+advance 6m
+expect online
+
+# Talking with nobody there: the microphone does not stay open.
+press action
+expect deaf
+# Muted: it does not open at all.
+mute on
+press action
+expect deaf
+mute broken
+press action
+expect deaf
+quit

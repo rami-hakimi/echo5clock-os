@@ -1,4 +1,4 @@
-// Go half of the Rust and Go comparison. See bench/rust/src/main.rs, which does the same work.
+// Go part of the comparison. See bench/rust/src/main.rs, which does the same work.
 package main
 
 import (
@@ -167,6 +167,28 @@ func main() {
 		weights += w
 	}
 	report("cancel_us_per_20ms", started, rounds, float64(weights))
+
+	filter, noise := newKalman(), random(5)
+	var played [1024 + hop]float32
+	var heard, result [hop]float32
+	energy := 0.0
+	started = time.Now()
+	for i := range rounds {
+		copy(played[:], played[hop:])
+		for k := range hop {
+			played[1024+k] = noise.sample() * 0.2
+		}
+		for k := range heard {
+			heard[k] = played[1024+k-100]*0.4 - played[1024+k-900]*0.2
+		}
+		filter.process((*[hop]float32)(played[1024:]), &heard, &result)
+		if i == 20 {
+			for _, v := range result {
+				energy += float64(v) * float64(v)
+			}
+		}
+	}
+	report("kalman_us_per_16ms", started, rounds, energy)
 
 	text := message()
 	started = time.Now()

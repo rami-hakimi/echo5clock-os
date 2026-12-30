@@ -6,6 +6,7 @@ pub mod countdown;
 pub mod panel;
 pub mod runtime;
 pub mod settings;
+pub mod supervise;
 
 pub use alarm::{Alarm, AlarmBook, Days, Due};
 pub use countdown::Countdowns;

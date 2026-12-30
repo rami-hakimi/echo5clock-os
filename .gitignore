@@ -2,3 +2,7 @@
 /out/
 *.exe
 __pycache__/
+*.secrets
+*.new-secrets
+*.damaged-secrets
+/recordings/

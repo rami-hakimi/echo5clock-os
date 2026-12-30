@@ -1,12 +1,16 @@
-//! Rust half of the Rust and Go comparison. `bench/go/main.go` does the same work, step for step; both
+//! Rust part of the comparison. `bench/go` and `bench/c` do the same work, step for step; all
 //! print a checksum of their results so that `tools/bench.py` can tell if they ever differ.
 //!
-//! The filters are plain textbook ones, written only to load the processor as audio code would.
+//! The first two filters are plain textbook ones, written only to load the processor as audio code would.
+//! The third is the echo canceller this project uses.
 
 use std::collections::HashMap;
 use std::hint::black_box;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
+
+use e5_audio::kalman::Kalman;
+use e5_audio::{Canceller as _, HOP};
 
 const BLOCK: usize = 320; // 20 ms at 16 kHz
 const TAPS: usize = 512;
@@ -27,7 +31,7 @@ impl Random {
     }
 }
 
-/// Sum of products in eight lanes. Both languages use this same shape.
+/// Sum of products in eight lanes. All languages use this same shape.
 fn dot(a: &[f32], b: &[f32]) -> f32 {
     let mut lanes = [0f32; 8];
     for (a, b) in a.as_chunks::<8>().0.iter().zip(b.as_chunks::<8>().0) {
@@ -123,6 +127,26 @@ fn main() {
         canceller.block(black_box(&reference), black_box(&mic), &mut left);
     }
     report("cancel_us_per_20ms", started, rounds, f64::from(canceller.weights.iter().sum::<f32>()));
+
+    let mut filter = Kalman::default();
+    let mut noise = Random(5);
+    let mut played = [0f32; 1024 + HOP];
+    let (mut heard, mut result, mut echo) = ([0f32; HOP], [0f32; HOP], [0f32; HOP]);
+    let mut energy = 0f64;
+    let started = Instant::now();
+    for i in 0..rounds {
+        played.copy_within(HOP.., 0);
+        played[1024..].fill_with(|| noise.sample() * 0.2);
+        for (k, h) in heard.iter_mut().enumerate() {
+            *h = played[1024 + k - 100] * 0.4 - played[1024 + k - 900] * 0.2;
+        }
+        let reference = played[1024..].try_into().expect("one block");
+        filter.process(black_box(reference), black_box(&heard), &mut result, &mut echo);
+        if i == 20 {
+            energy = result.iter().map(|v| f64::from(*v) * f64::from(*v)).sum();
+        }
+    }
+    report("kalman_us_per_16ms", started, rounds, energy);
 
     let text = message();
     let started = Instant::now();

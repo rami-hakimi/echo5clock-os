@@ -12,3 +12,8 @@ rustflags = ["-C", "link-self-contained=yes", "-C", "target-cpu=cortex-a55"]
 [target.x86_64-unknown-linux-musl]
 linker = "rust-lld"
 rustflags = ["-C", "link-self-contained=yes"]
+
+# Random numbers for keys come from Windows either way. This way needs no import-library tool, which the GNU
+# toolchain has but does not put on the PATH.
+[target.x86_64-pc-windows-gnu]
+rustflags = ["--cfg", 'getrandom_backend="windows_legacy"']

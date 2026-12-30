@@ -17,6 +17,8 @@ use crate::settings::Settings;
 
 /// Holding the action button this long stops an alarm instead of snoozing it.
 pub const HOLD_MS: u64 = 1500;
+/// Holding both volume buttons this long opens Wi-Fi setup.
+pub const SETUP_HOLD_MS: u64 = 5000;
 /// Snooze time.
 pub const SNOOZE_MS: u64 = 9 * 60_000;
 /// Ringing stops by itself after this.
@@ -78,6 +80,12 @@ pub struct Panel {
     volume_until: u64,
     countdown_until: u64,
     action_down: Option<u64>,
+    /// When each volume button went down, and the volume before that.
+    volume_down: [Option<u64>; 2],
+    volume_before: u8,
+    setup_wanted: bool,
+    talk_wanted: bool,
+    listening: bool,
 }
 
 impl Panel {
@@ -105,6 +113,11 @@ impl Panel {
             volume_until: 0,
             countdown_until: 0,
             action_down: None,
+            volume_down: [None; 2],
+            volume_before: 0,
+            setup_wanted: false,
+            talk_wanted: false,
+            listening: false,
             settings,
         }
     }
@@ -141,6 +154,12 @@ impl Panel {
     /// Volume, 0 to 100.
     pub fn volume(&self) -> u8 {
         self.settings.volume
+    }
+
+    /// Sets the volume and shows it.
+    pub fn set_volume(&mut self, volume: u8, now_ms: u64) {
+        self.settings.volume = volume.min(100);
+        self.volume_until = now_ms + SHOW_VOLUME_MS;
     }
 
     /// Whether something is ringing.
@@ -223,6 +242,32 @@ impl Panel {
         Ok(())
     }
 
+    /// Whether a message is showing or waiting.
+    pub fn has_message(&self) -> bool {
+        !self.messages.is_empty()
+    }
+
+    /// Drops all messages.
+    pub fn clear_messages(&mut self) {
+        self.messages.clear();
+        self.message_since = None;
+    }
+
+    /// Whether the person asked to talk since the last call.
+    pub fn take_talk_request(&mut self) -> bool {
+        std::mem::take(&mut self.talk_wanted)
+    }
+
+    /// Whether the person asked for Wi-Fi setup since the last call.
+    pub fn take_setup_request(&mut self) -> bool {
+        std::mem::take(&mut self.setup_wanted)
+    }
+
+    /// Tells whether the microphone is in use, which the ring then shows.
+    pub fn listening(&mut self, on: bool) {
+        self.listening = on;
+    }
+
     /// Takes a light reading.
     pub fn light(&mut self, lux: Option<f32>, now_ms: u64) {
         self.dimmer.update(lux, now_ms.saturating_sub(self.lux_at_ms));
@@ -243,16 +288,19 @@ impl Panel {
                     if now_ms - down < HOLD_MS {
                         self.short_press(down, now_ms);
                     } else {
-                        self.long_press();
+                        self.stop_ringing();
                     }
                 }
             }
-            (Button::VolumeUp | Button::VolumeDown, false) => {}
+            (button, false) => self.volume_down[usize::from(button == Button::VolumeUp)] = None,
             (button, true) => {
+                if self.volume_down == [None; 2] {
+                    self.volume_before = self.settings.volume;
+                }
+                self.volume_down[usize::from(button == Button::VolumeUp)] = Some(now_ms);
                 let v = self.settings.volume;
-                self.settings.volume =
-                    if button == Button::VolumeUp { (v + VOLUME_STEP).min(100) } else { v.saturating_sub(VOLUME_STEP) };
-                self.volume_until = now_ms + SHOW_VOLUME_MS;
+                let up = button == Button::VolumeUp;
+                self.set_volume(if up { v + VOLUME_STEP } else { v.saturating_sub(VOLUME_STEP) }, now_ms);
             }
         }
     }
@@ -262,13 +310,16 @@ impl Panel {
             // Pressed before it rang: the press was meant for something else.
             Some(r) if down_ms < r.since_ms => self.ringing = Some(r),
             Some(r) => self.snoozed.extend(r.alarms.iter().map(|id| (*id, now_ms + SNOOZE_MS))),
-            None if self.countdowns.any() => self.countdown_until = now_ms + SHOW_COUNTDOWN_MS,
-            None => {}
+            // The first press shows a running countdown; the next one talks.
+            None if self.countdowns.any() && now_ms >= self.countdown_until => {
+                self.countdown_until = now_ms + SHOW_COUNTDOWN_MS;
+            }
+            None => self.talk_wanted = true,
         }
     }
 
     /// Stops everything that rings or is snoozed. Repeating alarms stay set for their next day.
-    fn long_press(&mut self) {
+    pub fn stop_ringing(&mut self) {
         self.ringing = None;
         self.snoozed.clear();
     }
@@ -277,7 +328,14 @@ impl Panel {
     pub fn tick(&mut self, now_ms: u64) -> View {
         if self.action_down.is_some_and(|down| now_ms.saturating_sub(down) >= HOLD_MS) {
             self.action_down = None;
-            self.long_press();
+            self.stop_ringing();
+        }
+        if let [Some(a), Some(b)] = self.volume_down
+            && now_ms.saturating_sub(a.max(b)) >= SETUP_HOLD_MS
+        {
+            self.volume_down = [None; 2];
+            self.set_volume(self.volume_before, now_ms);
+            self.setup_wanted = true;
         }
         self.find_due(now_ms);
         let frame = self.draw(now_ms);
@@ -385,6 +443,7 @@ impl Panel {
         match self.mic {
             MicState::Muted => Rgb(120, 0, 0),
             MicState::Unknown => Rgb(100, 50, 0),
+            MicState::Live if self.listening => Rgb(0, 60, 120),
             MicState::Live if self.ringing.is_some() => Rgb(80, 80, 60),
             MicState::Live => Rgb(0, 0, 0),
         }
@@ -568,6 +627,51 @@ mod tests {
         p.tick(60_000);
         p.remove_alarm(1).unwrap();
         assert_eq!(p.tick(60_100).sound, None);
+    }
+
+    #[test]
+    fn both_volume_buttons_open_setup() {
+        let mut p = Panel::new(Settings { volume: 100, ..Settings::default() }, 0);
+        let press = |button, pressed| ButtonEvent { button, pressed };
+        p.button(press(Button::VolumeUp, true), 0);
+        p.button(press(Button::VolumeDown, true), 200);
+        p.tick(5_100);
+        assert!(!p.take_setup_request());
+        p.tick(5_200);
+        assert!(p.take_setup_request() && !p.take_setup_request());
+        assert_eq!(p.volume(), 100, "the volume is as before");
+        p.button(press(Button::VolumeUp, false), 6_000);
+        p.button(press(Button::VolumeDown, false), 6_000);
+        p.button(press(Button::VolumeUp, true), 7_000);
+        p.tick(20_000);
+        assert!(!p.take_setup_request(), "one button is not enough");
+    }
+
+    #[test]
+    fn a_press_talks_only_when_nothing_else_needs_it() {
+        let mut p = Panel::new(Settings::default(), 0);
+        let tap = |p: &mut Panel, at| {
+            p.button(ButtonEvent { button: Button::Action, pressed: true }, at);
+            p.button(ButtonEvent { button: Button::Action, pressed: false }, at + 50);
+            p.take_talk_request()
+        };
+        assert!(tap(&mut p, 0));
+        p.start_countdown(60, 1_000).unwrap();
+        assert!(!tap(&mut p, 10_000), "shows the countdown");
+        assert!(tap(&mut p, 11_000));
+        p.tick(61_000);
+        assert!(p.is_ringing());
+        assert!(!tap(&mut p, 62_000), "silences it");
+    }
+
+    #[test]
+    fn listening_shows_but_never_hides_the_mute() {
+        let mut p = Panel::new(Settings::default(), 0);
+        p.listening(true);
+        p.mic(MicState::Live);
+        assert_eq!(p.tick(0).ring, Rgb(0, 60, 120));
+        p.mic(MicState::Muted);
+        assert_eq!(p.tick(0).ring, Rgb(120, 0, 0));
     }
 
     #[test]

@@ -123,6 +123,7 @@ fn click(sim: &mut Sim, choices: &mut Choices, text: &str) {
             let twelve = sim.rt.panel.settings(sim.uptime_ms).hours == HourMode::H12;
             format!("hours {}", if twelve { 24 } else { 12 })
         }
+        "@router" => format!("wifi {}", if sim.home.radio.points[0].on { "off" } else { "on" }),
         "@speed" => {
             choices.speed = (choices.speed + 1) % SPEEDS.len();
             sim.note = format!("Speed: {} times", SPEEDS[choices.speed]);
