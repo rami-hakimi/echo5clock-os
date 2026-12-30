@@ -15,15 +15,28 @@ Status: works on recordings on a PC and in the simulator. **Not measured on an E
 
 | Rule | How it is enforced |
 |---|---|
-| Off until switched on **at the clock** | Home Assistant can switch it off, never on |
+| Off until switched on **at the clock or on its setup page** | The page exists only after someone opened setup at the clock, on the clock's own encrypted network, whose code scrolls across the display. Home Assistant can switch it off, never on |
 | The mute always wins | It is read for every 16 ms of sound. Muted or unreadable: nothing is heard, and earlier sound is forgotten |
 | Waiting sound cannot be sent | It has its own data type, which the network code does not accept |
 | Only the detector can report a wake word | The proof of it can only be created behind the mute check |
 | No sound from before the wake word is sent | Home Assistant gets the name of the wake word and what is said afterwards |
 
-**Open question:** how a person switches it on at the real clock. The simulator uses the command `wake on`.
+**To switch it on or off:** open setup at the clock (hold both volume buttons), join its network, open the page and use
+"Switch on" or "Switch off". Then choose "Close setup". While setup is open the clock is not on your home Wi-Fi. In the simulator
+the command `wake on` works too.
 
-## Results
+## Recommended word: "Okay Nabu"
+
+It is Home Assistant's own usual wake word, and not the name of an Echo assistant, so a stock Echo nearby stays quiet. The
+model by Kevin Ahrendt is Apache-2.0 and has to be downloaded separately; its own cutoff is 0.97.
+
+| Cutoff | 0.5 | 0.7 or higher |
+|---|---|---|
+| False alarms in 5.4 h of other people reading aloud | 3 | 0 |
+
+**How often it hears "Okay Nabu" was not measured**: we know of no free recordings of real people saying it.
+
+## Results with "Alexa"
 
 Wake word "Alexa", chosen only because free recordings of real people exist. It is not a proposed default: the word is
 Amazon's trademark, and a stock Echo nearby would answer too.
@@ -50,7 +63,7 @@ These people read books aloud. Television and conversation at home will give oth
 target\release\e5-sim.exe --home-assistant --wake-word path\to\okay_nabu.json --state my-clock.txt
 ```
 
-Type `wake on`, then `say recording.wav` with your own recording (16 kHz, one channel, 16 bits). The `.tflite` file must
+Type `wake on` or use the setup page (`wifi setup`), then `say recording.wav` with your own recording (16 kHz, one channel, 16 bits). The `.tflite` file must
 be next to the `.json` file. Your real microphone is never used.
 
 ## Repeat the measurements

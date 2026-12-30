@@ -62,7 +62,7 @@ target\release\e5-sim.exe --setup-page --home-assistant --state my-clock.txt
   for the encryption key. Home Assistant on another computer cannot reach the simulator, on purpose.
 - **Microphone:** a test tone, or `--microphone FILE.wav`. `say FILE.wav` plays a recording once. Your real microphone is
   never used.
-- **Wake word:** `--wake-word MODEL.json`, then type `wake on`. See [wake-word.md](wake-word.md).
+- **Wake word:** `--wake-word MODEL.json`, then type `wake on`, or use the setup page. See [wake-word.md](wake-word.md).
 - **Being found:** `--announce` lets Home Assistant on the same computer find the simulator. Linux only.
 - **Voice assistant in Home Assistant:** choose a speech recogniser **and** speech output. Home Assistant refuses to start without
   speech output, although the clock only shows the answer.
@@ -87,6 +87,16 @@ python tools\check.py --arm    # also compile for 32- and 64-bit ARM
 
 `tools\ha_client_test.py`, `tools/ha_full_test.py` and `tools/ha_voice_test.py` test against Home Assistant; each says at the
 top how to run it.
+
+`tools/discovery_test.py` tests discovery between two computers, or five virtual ones on Linux:
+
+```sh
+cargo build --release -p e5-net --example announce
+python3 tools/discovery_test.py rehearse target/release/examples/announce
+```
+
+For two real computers see the top of the script. Its `--attack` sends forged and damaged messages to every device on the
+network: use it only on your own.
 
 The ARM check needs these once:
 `rustup target add armv7-unknown-linux-musleabihf aarch64-unknown-linux-musl`.

@@ -195,7 +195,8 @@ impl Panel {
         self.settings.wake_word
     }
 
-    /// Switches listening for the wake word on or off. Only something done at the clock may switch it on.
+    /// Switches listening for the wake word on or off. Only something done at the clock, or on the
+    /// setup page that is opened there, may switch it on.
     pub fn set_wake_word(&mut self, on: bool) {
         self.settings.wake_word = on;
     }

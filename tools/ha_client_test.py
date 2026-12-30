@@ -2,7 +2,9 @@
 """Tests the simulator against aioesphomeapi, the client library Home Assistant itself uses.
 
   pip install aioesphomeapi==46.36.0
-  python tools/ha_client_test.py target/release/e5-sim.exe
+  python tools/ha_client_test.py target/release/e5-sim.exe [MODEL.json]
+
+With a microWakeWord model, it also switches the wake word on and off on the setup page.
 
 Starts its own simulator on this computer, with a temporary settings file, and stops only that.
 """
@@ -293,7 +295,55 @@ async def everything(sim, state, program):
         again.kill()
 
 
+async def wake_word(program, model):
+    """Switching the wake word on the setup page."""
+    with tempfile.TemporaryDirectory() as folder:
+        state = pathlib.Path(folder) / "clock.txt"
+        sim = Simulator(program, state, "--wake-word", model)
+        try:
+            await sim.until("expect online", "ok")
+            check("wake word: off at first", sim.run("expect nowake").startswith("ok"))
+            sim.run("wifi setup")
+            sim.answers.get(timeout=5)
+            base = f"http://127.0.0.1:{sim.page}"
+
+            def get(path="/", form=None):
+                data = urllib.parse.urlencode(form).encode() if form else None
+                try:
+                    with urllib.request.urlopen(base + path, data, timeout=10) as r:
+                        return r.status, r.read().decode()
+                except urllib.error.HTTPError as e:
+                    return e.code, e.read().decode()
+
+            _, page = await asyncio.to_thread(get)
+            check("wake word: shown as off", "<b>Off.</b>" in page and "Switch on" in page)
+            form = {"token": re.search(r'name=token value="(\w+)"', page)[1], "listen": "on"}
+            status, _ = await asyncio.to_thread(get, "/wake-word", form | {"token": "0" * 32})
+            check("wake word: foreign form refused", status == 403 and sim.run("expect nowake").startswith("ok"))
+            status, page = await asyncio.to_thread(get, "/wake-word", form)
+            check("wake word: switched on", status == 200 and "<b>On.</b>" in page)
+            await sim.until("expect wake", "ok")
+            status, page = await asyncio.to_thread(get, "/close", form)
+            await sim.until("expect online", "ok")
+            check("setup closed from the page", status == 200 and "closed" in page)
+            sim.kill()
+            sim = Simulator(program, state, "--wake-word", model)
+            check("wake word: still on after a power cut", sim.run("expect wake").startswith("ok"))
+            sim.run("wifi setup")
+            sim.answers.get(timeout=5)
+            base = f"http://127.0.0.1:{sim.page}"
+            _, page = await asyncio.to_thread(get)
+            form = {"token": re.search(r'name=token value="(\w+)"', page)[1], "listen": "off"}
+            await asyncio.to_thread(get, "/wake-word", form)
+            await sim.until("expect nowake", "ok")
+            check("wake word: switched off", True)
+        finally:
+            sim.kill()
+
+
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
+    if len(sys.argv) not in (2, 3):
         sys.exit(__doc__)
     asyncio.run(main(str(pathlib.Path(sys.argv[1]).resolve())))
+    if len(sys.argv) == 3:
+        asyncio.run(wake_word(str(pathlib.Path(sys.argv[1]).resolve()), str(pathlib.Path(sys.argv[2]).resolve())))

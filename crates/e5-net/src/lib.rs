@@ -16,6 +16,6 @@ pub mod wifi;
 
 pub use manager::{Event, Manager, State};
 pub use mdns::{Announcer, Service};
-pub use portal::{Page, Portal};
+pub use portal::{Choice, Page, Portal, WakeWord};
 pub use secrets::Secrets;
 pub use wifi::{JoinError, Joining, Network, Passphrase, Radio, Security, Seen, Ssid};

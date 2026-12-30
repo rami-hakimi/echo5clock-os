@@ -51,7 +51,7 @@ Exact versions are fixed in `Cargo.lock`. Licences are as each package declares 
 | sha2 | 0.11.1 | MIT or Apache-2.0 | e5-update | SHA-256, for the same reason |
 | snow | 0.10.3 | MIT or Apache-2.0 | e5-link | The Noise encryption that Home Assistant uses, for the same reason |
 | getrandom | 0.4.4 | MIT or Apache-2.0 | e5-link, e5-net | Random keys and codes from the operating system |
-| socket2 | 0.6.7 | MIT or Apache-2.0 | e5-net, not on Windows | Multicast settings the standard library lacks. Without it we would need unsafe code |
+| socket2 | 0.6.7 | MIT or Apache-2.0 | e5-net, not on Windows | Multicast settings the standard library lacks; its feature `all` is needed to stay on one interface. Without it we would need unsafe code |
 | minifb | 0.29.1 | MIT or Apache-2.0 | e5-sim, window only | Opens a window. Not part of device builds |
 
 They bring in: aead, block-buffer, cc, cfg-if, chacha20, chacha20poly1305, cipher, cmov, cpufeatures, crypto-common, ctutils, curve25519-dalek (BSD-3-Clause) and its derive

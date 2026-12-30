@@ -20,7 +20,8 @@ pub struct Settings {
     pub volume: u8,
     /// Fixed display level, or `None` for automatic.
     pub brightness: Option<u8>,
-    /// Whether the clock listens for its wake word. Off until someone switches it on at the clock.
+    /// Whether the clock listens for its wake word. Off until someone switches it on, at the clock or
+    /// on its setup page.
     pub wake_word: bool,
     /// Last known time. Only ever used as "at least this late", never shown.
     pub last_seen: Option<Unix>,

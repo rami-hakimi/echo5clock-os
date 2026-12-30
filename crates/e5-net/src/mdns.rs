@@ -1,7 +1,11 @@
 //! Lets Home Assistant find the clock by itself, with multicast DNS (RFC 6762) and service discovery (RFC 6763).
 //!
 //! [`Responder`] holds the rules and does no input or output. [`Announcer`] runs it on one network interface.
-//! IPv4 only, and the network part is for Linux only. What it tells everyone on the local network: name, address, port, hardware address and version.
+//! IPv4 only, and the network part is for Linux only. What it tells everyone on the local network: name, address,
+//! port, hardware address and version.
+//!
+//! Multicast DNS has no proof of who is speaking. A device on the same network can disturb it, but it cannot do
+//! more than that: Home Assistant and the clock recognise each other by their key.
 
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
 use std::sync::Arc;
@@ -334,7 +338,8 @@ impl Responder {
                 self.stage = Stage::Asking(n + 1);
                 self.next_ms = now_ms + PROBE_MS;
                 let records = self.records();
-                let ask = |r: &Record| Question { name: r.name.clone(), kind: kind::ANY, direct: true };
+                // Answers must come through the group: nothing else reaches the socket.
+                let ask = |r: &Record| Question { name: r.name.clone(), kind: kind::ANY, direct: false };
                 let questions = [ask(&records[2]), ask(&records[4])];
                 let data = write(0, &questions, &[], &[&records[2], &records[4]], false);
                 Some(Outgoing { to: None, data })
@@ -369,9 +374,8 @@ impl Responder {
         let message = read(data)?;
         let records = self.records();
         if message.reply {
-            // The socket does not tell whether this was sent to the group. A stranger could take our name away.
             if neighbour && from.port() == PORT {
-                self.check_conflict(&message, &records, now_ms);
+                self.check_claims(&message, &records, now_ms);
             }
             return None;
         }
@@ -411,26 +415,55 @@ impl Responder {
             let answers: Vec<&Record> = which.iter().map(|i| &records[*i]).collect();
             return Some(Outgoing { to: Some(from), data: write(0, &[], &answers, &[], false) });
         }
-        // Everyone gets the answer, a little later in case others answer too, and at most once a second.
+        self.tell_soon(&which, now_ms);
+        None
+    }
+
+    /// Tells everyone, a little later in case others answer too, and at most once a second.
+    fn tell_soon(&mut self, which: &[usize], now_ms: u64) {
         let due = now_ms + 20 + self.chance(100);
         let (at, all) = self.waiting.get_or_insert((due, Vec::new()));
         *at = due.min(*at).max(self.told_ms.map_or(0, |t| t + 1000));
         all.extend(which);
         all.sort_unstable();
         all.dedup();
-        None
     }
 
-    fn check_conflict(&mut self, message: &Message, records: &[Record; 5], now_ms: u64) {
+    /// Another device says something about our names.
+    fn check_claims(&mut self, message: &Message, records: &[Record; 5], now_ms: u64) {
         let taken = message.answers.iter().any(|a| {
             let same = |r: &&Record| r.only && r.name == a.name && r.kind == a.kind;
             a.ttl > 0 && records.iter().find(same).is_some_and(|r| r.data != a.data)
         });
         if taken {
-            self.number = self.number % 999 + 1;
-            self.stage = Stage::Asking(0);
-            self.waiting = None;
-            self.next_ms = now_ms + 1000;
+            match self.stage {
+                // This name was not asked for yet, so nobody can have answered.
+                Stage::Asking(0) => {}
+                Stage::Asking(_) => {
+                    self.number = self.number % 999 + 1;
+                    self.stage = Stage::Asking(0);
+                    self.next_ms = now_ms + 1000;
+                }
+                // A single message may be a mistake or forged. Only a device that also answers when asked keeps
+                // the name; otherwise everyone is told again whose it is.
+                Stage::Telling(_) | Stage::Ready => {
+                    self.stage = Stage::Asking(0);
+                    self.waiting = None;
+                    self.next_ms = now_ms;
+                }
+            }
+            return;
+        }
+        // Somebody says we are gone, or will be soon.
+        let ending = |r: &Record| {
+            message
+                .answers
+                .iter()
+                .any(|a| (&a.name, a.kind, &a.data) == (&r.name, r.kind, &r.data) && a.ttl < r.ttl / 2)
+        };
+        let which: Vec<usize> = (0..records.len()).filter(|i| ending(&records[*i])).collect();
+        if self.stage == Stage::Ready && !which.is_empty() {
+            self.tell_soon(&which, now_ms);
         }
     }
 }
@@ -472,18 +505,21 @@ impl Drop for Announcer {
 }
 
 /// Multicast needs settings that the standard library does not offer.
-#[cfg(not(unix))]
+#[cfg(not(target_os = "linux"))]
 fn open(_: Ipv4Addr) -> std::io::Result<UdpSocket> {
     Err(std::io::Error::other("discovery is only available on Linux"))
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 fn open(address: Ipv4Addr) -> std::io::Result<UdpSocket> {
     use socket2::{Domain, Protocol, Socket, Type};
     let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
     // Other programs on the same device may listen to the same port.
     socket.set_reuse_address(true)?;
-    socket.bind(&SocketAddr::from((Ipv4Addr::UNSPECIFIED, PORT)).into())?;
+    // Only what is sent to the group, and only on this interface. Routers do not forward that, so no other network
+    // can reach this socket, whatever sender it puts on its messages.
+    socket.bind(&SocketAddr::from((GROUP, PORT)).into())?;
+    socket.set_multicast_all_v4(false)?;
     socket.join_multicast_v4(&GROUP, &address)?;
     socket.set_multicast_if_v4(&address)?;
     socket.set_multicast_ttl_v4(255)?;
@@ -618,13 +654,40 @@ mod tests {
         r.receive(&reply(&other), ASKER, now);
         assert_eq!(r.name(), "clock", "its own words are no conflict");
         other.data = Data::Raw(vec![192, 0, 2, 77]);
+        // One claim only makes it ask again.
+        r.receive(&reply(&other), ASKER, now);
+        assert_eq!((r.name(), r.receive(&ask("clock.local", kind::A, true, &[]), ASKER, now)), ("clock".into(), None));
+        let mut quiet = r.clone();
+        let told: Vec<_> = (now..now + 3000).filter_map(|t| quiet.tick(t)).collect();
+        assert_eq!((quiet.name(), told.len()), ("clock".into(), 5), "nobody answered: asks three times, tells twice");
+        // A device that answers has the name.
+        assert!(r.tick(now).is_some());
         r.receive(&reply(&other), ASKER, now);
         assert_eq!(r.name(), "clock-2");
-        assert_eq!(r.receive(&ask("clock-2.local", kind::A, true, &[]), ASKER, now), None, "asks first");
+        // Names it has not asked for yet cannot be taken.
+        for _ in 0..50 {
+            let mut next = r.records()[4].clone();
+            next.data = other.data.clone();
+            r.receive(&reply(&next), ASKER, now + 10);
+        }
+        assert_eq!(r.name(), "clock-2");
         (now..now + 3000).for_each(|t| drop(r.tick(t)));
         assert!(r.receive(&ask("clock-2.local", kind::A, true, &[]), ASKER, now + 3000).is_some());
         let gone = read(&r.goodbye().unwrap().data).unwrap();
         assert!(gone.answers.len() == 4 && gone.answers.iter().all(|a| a.ttl == 0));
+    }
+
+    #[test]
+    fn a_forged_goodbye_is_corrected() {
+        let (mut r, now) = ready();
+        let mut gone = r.records()[1].clone();
+        gone.ttl = 0;
+        for t in 0..100 {
+            r.receive(&write(0, &[], &[&gone], &[], false), ASKER, now + t);
+        }
+        let told: Vec<_> = (now + 100..now + 5000).filter_map(|t| r.tick(t)).collect();
+        assert_eq!(told.len(), 1);
+        assert_eq!(read(&told[0].data).unwrap().answers, r.records()[1..2]);
     }
 
     #[test]
@@ -656,18 +719,20 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     #[test]
     fn it_works_on_this_computer() {
         let here = Service { address: Ipv4Addr::LOCALHOST, prefix: 8, name: "e5-test".into(), ..service() };
         // Some build machines have no multicast at all.
         let Ok(announcer) = Announcer::start(here) else { return };
-        let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let socket = socket2::Socket::from(UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap());
+        socket.set_multicast_if_v4(&Ipv4Addr::LOCALHOST).unwrap();
+        let socket = UdpSocket::from(socket);
         socket.set_read_timeout(Some(std::time::Duration::from_millis(200))).unwrap();
         let mut buffer = [0; 2000];
         let mut answer = None;
         for _ in 0..30 {
-            socket.send_to(&ask("_esphomelib._tcp.local", kind::PTR, false, &[]), (Ipv4Addr::LOCALHOST, PORT)).unwrap();
+            socket.send_to(&ask("_esphomelib._tcp.local", kind::PTR, false, &[]), (GROUP, PORT)).unwrap();
             if let Ok((n, _)) = socket.recv_from(&mut buffer) {
                 answer = read(&buffer[..n]);
                 break;

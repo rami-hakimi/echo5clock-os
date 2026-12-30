@@ -1,6 +1,6 @@
 # Phase 2C report: wake word, discovery, voice and Phase 3 preparation
 
-Date: 2026-12-30. Status: **finished, for review.** Everything ran on a PC. No Echo was connected, unlocked or written to.
+Date: 2026-12-30. Status: **provisionally accepted**, with additions at the end. Everything ran on a PC. No Echo was connected, unlocked or written to.
 
 ## Result
 
@@ -35,12 +35,14 @@ also finds the clock by itself. Phase 3 is prepared and waits for approval.
 
 | Test | Result |
 |---|---|
-| Automated tests on Windows | 184 pass |
-| Same, emulated 32-bit and 64-bit ARM Linux | 185 pass on each |
+| Automated tests on Windows | 186 pass |
+| Same, emulated 32-bit and 64-bit ARM Linux | 187 pass on each |
 | Tests of the diagnostic tool | 7 pass |
-| Home Assistant's client library | 44 checks pass |
+| Home Assistant's client library, setup page and wake-word switch | 46 checks pass |
 | Real Home Assistant, connection | 13 checks pass |
 | Real Home Assistant, voice | 31 checks pass |
+| Discovery between separate computers (virtual) | 37 checks pass |
+| Discovery between Windows and a Linux virtual machine | 12 checks pass |
 | 16 faults put into copies of the new code | All noticed, after two tests were improved and one needless line was removed |
 
 **The voice test covers:** found without typing an address, key still required, wake word off, no wake word, muted, mute
@@ -57,7 +59,7 @@ Assistant killed while listening. In each case the microphone closes.
 
 ## Privacy and security
 
-- The wake word is off until switched on at the clock. Home Assistant can only switch it off.
+- The wake word is off until switched on at the clock or its setup page. Home Assistant can only switch it off.
 - The hardware mute is read for every 16 ms of sound, also while waiting for the wake word.
 - Sound heard while waiting has a data type that cannot be sent.
 - When announced, the clock's name, network address and version are visible to everyone on the local network. The key is not.
@@ -68,8 +70,8 @@ Assistant killed while listening. In each case the microphone closes.
 - No hardware: no real microphone, mute circuit, speaker or Wi-Fi.
 - The wake word was measured with one word and clean recordings. Children, accents, television and distance were not tested.
 - In the voice test, the wake word is a real person, the commands a computer voice, and the speech output a silent stand-in.
-- Discovery was tested on one computer, not between two on a real network. IPv6 is not supported.
-- There is no gesture yet for switching the wake word on at the clock.
+- Discovery was tested between virtual computers and between Windows and Linux on one PC, **not between two physical computers
+  on a real network**. IPv6 is not supported.
 - Two different clocks cannot be told apart by ear: both would answer. Home Assistant is meant to sort that out; not tested.
 - The diagnostic tool knows the messages of two published logs. Your clock's may differ.
 
@@ -86,9 +88,25 @@ target\release\e5-sim.exe --home-assistant --wake-word path\to\model.json
 Good places to read the code: `crates/e5-link/src/mic.rs` (privacy), `crates/e5-wake/src/model.rs` (checks of the model
 file).
 
-## Decisions for you
+## Added after the review, 2026-12-30
 
-1. **Phase 3:** fill in the form at the end of [phase-3-plan.md](phase-3-plan.md). Step 1 needs no tools.
-2. **Wake word:** which gesture should switch it on, and which word should be suggested? "Okay Nabu" is the usual one for
-   Home Assistant.
-3. **Rollback:** may a public question be posted, asking owners for eight bytes from their backup?
+**Decided by the owner:** "Okay Nabu" is recommended, the wake word stays off by default and is switched on the local setup page,
+and both echo cancellers are kept until they have been measured on the clock.
+
+**Discovery between separate computers.** `tools/discovery_test.py` has a part for each of two computers. No second computer
+was available, so it ran between five virtual ones, each with its own network, and between Windows and a Linux virtual machine.
+The version before failed 8 of these checks:
+
+| Found | Now |
+|---|---|
+| Another network, with a careless router, could take the clock's name | The clock receives only what is sent to the local group, which routers do not forward |
+| Questions on the clock's other interface were answered | Ignored |
+| One forged message gave the clock another name | It asks again, and keeps the name if nobody answers |
+| A forged goodbye removed the clock from lists | It tells everyone again that it is there |
+
+A device on the **same** network that answers every question can still force a new name, at most about once a second. Multicast DNS
+has no proof of identity. The name does not go back by itself until the clock reconnects. The key protects the connection itself.
+
+**Networks that separate their guests hide the clock.** That is what they are for. Home Assistant then needs its address.
+
+**Question about rollback:** drafted, waiting for the owner's review, not posted.

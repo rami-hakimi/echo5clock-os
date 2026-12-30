@@ -1,4 +1,4 @@
-//! The setup page.
+//! The setup page: Wi-Fi, the wake word and the key for Home Assistant.
 //!
 //! It exists only while setup is open and is reached over the clock's own encrypted network. No scripts,
 //! no files from elsewhere. The saved Wi-Fi password is never shown.
@@ -26,6 +26,28 @@ pub struct Page {
     pub problem: Option<String>,
     /// Key to type into Home Assistant.
     pub key: String,
+    /// The wake word, if a model is installed.
+    pub wake_word: Option<WakeWord>,
+}
+
+/// The wake word as the page shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WakeWord {
+    /// What to say.
+    pub phrase: String,
+    /// Whether the clock listens for it.
+    pub on: bool,
+}
+
+/// What the person at the page wants.
+#[derive(Clone, Debug)]
+pub enum Choice {
+    /// Join this network.
+    Network(Network),
+    /// Listen for the wake word, or stop.
+    WakeWord(bool),
+    /// Close setup and go back to the saved network.
+    Close,
 }
 
 const STYLE: &str = "a{color:inherit}body{font:1rem/1.5 system-ui,sans-serif;max-width:26rem;margin:2rem auto;padding:0 1rem;\
@@ -50,6 +72,7 @@ impl Page {
                 body += &format!("<p class=bad role=alert>{}. Please try again.</p>", escape(problem));
             }
             body += &self.form(token);
+            body += &self.wake_form(token);
         }
         body += &format!(
             "<h2>Home Assistant</h2><p>Add the ESPHome integration, enter this clock's address, and paste this \
@@ -57,11 +80,37 @@ impl Page {
              private.</small></p>",
             escape(&self.key)
         );
+        if !self.busy && !self.done {
+            body += &format!(
+                "<h2>Finish</h2><p>Closes this page. The clock goes back to its saved Wi-Fi network, if it has \
+                 one.</p><form method=post action=\"/close\"><input type=hidden name=token value=\"{token}\">\
+                 <button>Close setup</button></form>"
+            );
+        }
         let refresh = if self.busy { "<meta http-equiv=refresh content=2>" } else { "" };
         format!(
             "<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport \
              content=\"width=device-width\">{refresh}<title>Clock setup</title><style>{STYLE}</style></head>\
              <body>{body}</body></html>"
+        )
+    }
+
+    fn wake_form(&self, token: &str) -> String {
+        let Some(word) = &self.wake_word else {
+            return "<h2>Wake word</h2><p>Off. No wake word is installed.</p>".into();
+        };
+        let phrase = escape(&word.phrase);
+        let (state, change, button) = if word.on {
+            (format!("<b>On.</b> The clock listens for “{phrase}”."), "off", "Switch off")
+        } else {
+            (format!("<b>Off.</b> The clock does not listen for “{phrase}”."), "on", "Switch on")
+        };
+        format!(
+            "<h2>Wake word</h2><p>{state}</p><form method=post action=\"/wake-word\">\
+             <input type=hidden name=token value=\"{token}\"><input type=hidden name=listen value={change}>\
+             <button>{button}</button></form><p><small>The clock looks for the wake word by itself and sends nothing \
+             before it is said. The microphone button always wins: when muted, the clock hears nothing. Home \
+             Assistant can switch this off, but not on.</small></p>"
         )
     }
 
@@ -97,8 +146,8 @@ fn new_token() -> Result<String, String> {
     Ok(random.iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// Answers one request: status, page, and the network if one was chosen.
-fn answer(request: &Request, page: &Page, host: &str, token: &str) -> (&'static str, String, Option<Network>) {
+/// Answers one request: status, page, and what was chosen, if anything.
+fn answer(request: &Request, page: &Page, host: &str, token: &str) -> (&'static str, String, Option<Choice>) {
     let plain = |status, text: &str| (status, format!("<!doctype html><title>{text}</title><p>{text}</p>"), None);
     // A foreign site pointing its own name at this address would send that name here.
     if request.host != host {
@@ -106,13 +155,31 @@ fn answer(request: &Request, page: &Page, host: &str, token: &str) -> (&'static 
     }
     match (request.method.as_str(), request.path.as_str()) {
         ("GET", "/") => ("200 OK", page.html(token, None), None),
-        ("POST", "/join") => {
+        ("POST", action @ ("/join" | "/wake-word" | "/close")) => {
             let foreign = request.origin.as_ref().is_some_and(|o| *o != format!("http://{host}"));
             if foreign || http::field(&request.body, "token").as_deref() != Some(token) {
                 return plain("403 Forbidden", "Please open the setup page again");
             }
             if page.busy || page.done {
                 return ("409 Conflict", page.html(token, None), None);
+            }
+            if action == "/close" {
+                let text = "Setup is closed. You can leave this page.";
+                return ("200 OK", format!("<!doctype html><title>{text}</title><p>{text}</p>"), Some(Choice::Close));
+            }
+            if action == "/wake-word" {
+                // Listening starts only with a clear yes to a word that was shown.
+                let on = match http::field(&request.body, "listen").as_deref() {
+                    Some("on") => true,
+                    Some("off") => false,
+                    _ => return plain("400 Bad Request", "Not understood"),
+                };
+                let Some(word) = &page.wake_word else {
+                    return ("409 Conflict", page.html(token, None), None);
+                };
+                let word = Some(WakeWord { on, ..word.clone() });
+                let html = Page { wake_word: word, ..page.clone() }.html(token, None);
+                return ("200 OK", html, Some(Choice::WakeWord(on)));
             }
             let ssid = http::field(&request.body, "ssid").and_then(|s| Ssid::new(&s));
             // Only networks that were offered, so that a request cannot name an unprotected one.
@@ -126,7 +193,7 @@ fn answer(request: &Request, page: &Page, host: &str, token: &str) -> (&'static 
                 return ("400 Bad Request", page.html(token, Some(text)), None);
             };
             let busy = Page { busy: true, ..page.clone() };
-            ("200 OK", busy.html(token, None), Some(Network { ssid, password }))
+            ("200 OK", busy.html(token, None), Some(Choice::Network(Network { ssid, password })))
         }
         ("GET" | "HEAD", _) => plain("404 Not Found", "Not found"),
         _ => plain("405 Method Not Allowed", "Not allowed"),
@@ -143,7 +210,7 @@ struct Shared {
 /// The page's web server. Dropping it closes the page.
 pub struct Portal {
     shared: Arc<Shared>,
-    chosen: Receiver<Network>,
+    chosen: Receiver<Choice>,
     thread: Option<JoinHandle<()>>,
     address: SocketAddr,
 }
@@ -158,7 +225,7 @@ impl Portal {
         let host = if address.port() == 80 { address.ip().to_string() } else { address.to_string() };
         let shared =
             Arc::new(Shared { page: Mutex::new(page), stop: AtomicBool::new(false), host, token: new_token()? });
-        let (sender, chosen) = sync_channel(1);
+        let (sender, chosen) = sync_channel(4);
         let for_thread = Arc::clone(&shared);
         let thread = std::thread::Builder::new()
             .name("setup page".into())
@@ -177,8 +244,8 @@ impl Portal {
         *self.shared.page.lock().unwrap_or_else(PoisonError::into_inner) = page;
     }
 
-    /// A network the person chose.
-    pub fn chosen(&self) -> Option<Network> {
+    /// The next thing the person chose.
+    pub fn chosen(&self) -> Option<Choice> {
         self.chosen.try_recv().ok()
     }
 }
@@ -192,7 +259,7 @@ impl Drop for Portal {
     }
 }
 
-fn serve(socket: &TcpListener, shared: &Shared, chosen: &SyncSender<Network>) {
+fn serve(socket: &TcpListener, shared: &Shared, chosen: &SyncSender<Choice>) {
     std::thread::scope(|scope| {
         let active = Arc::new(());
         while !shared.stop.load(Ordering::Relaxed) {
@@ -212,7 +279,7 @@ fn serve(socket: &TcpListener, shared: &Shared, chosen: &SyncSender<Network>) {
     });
 }
 
-fn visit(mut stream: TcpStream, shared: &Shared, chosen: &SyncSender<Network>) {
+fn visit(mut stream: TcpStream, shared: &Shared, chosen: &SyncSender<Choice>) {
     if stream.set_nonblocking(false).is_err() {
         return;
     }
@@ -221,15 +288,22 @@ fn visit(mut stream: TcpStream, shared: &Shared, chosen: &SyncSender<Network>) {
         Err(Bad::TooLong) => ("413 Content Too Large", String::from("<!doctype html><p>Too long</p>")),
         Err(Bad::Format) => ("400 Bad Request", String::from("<!doctype html><p>Not understood</p>")),
         Ok(request) => {
-            let page = shared.page.lock().unwrap_or_else(PoisonError::into_inner).clone();
-            let (status, html, network) = answer(&request, &page, &shared.host, &shared.token);
-            if let Some(network) = network
-                && chosen.try_send(network).is_ok()
-            {
-                // At once, so that reloading the page does not show the form again.
-                shared.page.lock().unwrap_or_else(PoisonError::into_inner).busy = true;
+            // Locked until the choice is noted, so that two visitors cannot both choose a network.
+            let mut page = shared.page.lock().unwrap_or_else(PoisonError::into_inner);
+            let (status, html, choice) = answer(&request, &page, &shared.host, &shared.token);
+            match choice {
+                None => (status, html),
+                Some(choice) => {
+                    let joins = matches!(choice, Choice::Network(_));
+                    if chosen.try_send(choice).is_ok() {
+                        // At once, so that reloading the page does not show the form again.
+                        page.busy |= joins;
+                        (status, html)
+                    } else {
+                        ("503 Service Unavailable", "<!doctype html><p>Busy. Please try again.</p>".into())
+                    }
+                }
             }
-            (status, html)
         }
     };
     // The visitor may have left; there is nobody to tell.
@@ -264,13 +338,49 @@ mod tests {
         }
     }
 
+    fn network(choice: Option<Choice>) -> Network {
+        let Some(Choice::Network(network)) = choice else { panic!("{choice:?}") };
+        network
+    }
+
+    #[test]
+    fn the_wake_word_is_switched_only_by_a_clear_answer() {
+        let with = |on| Page { wake_word: Some(WakeWord { phrase: "Okay <Nabu>".into(), on }), ..page() };
+        let send =
+            |page: &Page, body: &str| answer(&Request { path: "/wake-word".into(), ..post(body) }, page, "clock", "T");
+        assert!(with(false).html("T", None).contains("<b>Off.</b> The clock does not listen for “Okay &lt;Nabu&gt;”"));
+        let (status, html, choice) = send(&with(false), "token=T&listen=on");
+        assert!(status == "200 OK" && html.contains("<b>On.</b>") && matches!(choice, Some(Choice::WakeWord(true))));
+        assert!(matches!(send(&with(true), "token=T&listen=off").2, Some(Choice::WakeWord(false))));
+        for (body, want) in [
+            ("listen=on", "403"),
+            ("token=U&listen=on", "403"),
+            ("token=T", "400"),
+            ("token=T&listen=yes", "400"),
+            ("token=T&listen=on&listen=on", "400"),
+        ] {
+            let (status, _, choice) = send(&with(false), body);
+            assert!(status.starts_with(want) && choice.is_none(), "{body}: {status}");
+        }
+        assert!(send(&page(), "token=T&listen=on").0.starts_with("409"), "nothing installed");
+        for closed in [Page { busy: true, ..with(false) }, Page { done: true, ..with(false) }] {
+            assert!(send(&closed, "token=T&listen=on").2.is_none() && !closed.html("T", None).contains("/wake-word"));
+        }
+        let mut read = Request { method: "GET".into(), path: "/wake-word".into(), ..post("token=T&listen=on") };
+        assert!(answer(&read, &with(false), "clock", "T").2.is_none(), "a link cannot switch it");
+        (read.method, read.path) = ("POST".into(), "/close".into());
+        assert!(matches!(answer(&read, &with(false), "clock", "T").2, Some(Choice::Close)));
+        read.body = b"token=U".to_vec();
+        assert!(answer(&read, &with(false), "clock", "T").2.is_none());
+    }
+
     const FORM: &str = "token=T&ssid=Home+%26+%3CGarden%3E&password=";
 
     #[test]
     fn a_choice_is_taken() {
-        let (status, html, network) = answer(&post(&format!("{FORM}long+enough")), &page(), "clock", "T");
+        let (status, html, choice) = answer(&post(&format!("{FORM}long+enough")), &page(), "clock", "T");
         assert_eq!(status, "200 OK");
-        let network = network.unwrap();
+        let network = network(choice);
         assert_eq!((network.ssid.as_str(), network.password.reveal()), ("Home & <Garden>", "long enough"));
         assert!(!html.contains("long enough"), "the password is never sent back");
     }
@@ -300,8 +410,8 @@ mod tests {
         ];
         cases.push(("405", Request { method: "PUT".into(), ..good.clone() }));
         for (want, request) in cases {
-            let (status, _, network) = answer(&request, &page(), "clock", "T");
-            assert!(status.starts_with(want) && network.is_none(), "{want}: {status} {request:?}");
+            let (status, _, choice) = answer(&request, &page(), "clock", "T");
+            assert!(status.starts_with(want) && choice.is_none(), "{want}: {status} {request:?}");
         }
         let busy = Page { busy: true, ..page() };
         assert!(answer(&good, &busy, "clock", "T").2.is_none());
@@ -334,7 +444,7 @@ mod tests {
         let body = format!("{FORM}long+enough").replace("token=T", &format!("token={token}"));
         let join = format!("POST /join HTTP/1.1\r\nHost: HOST\r\nContent-Length: {}\r\n\r\n{body}", body.len());
         assert!(visit_with(&portal, &join).contains("Connecting"));
-        assert_eq!(portal.chosen().unwrap().password.reveal(), "long enough");
+        assert_eq!(network(portal.chosen()).password.reveal(), "long enough");
         assert!(visit_with(&portal, &join).starts_with("HTTP/1.1 409"), "only once");
         assert!(portal.chosen().is_none());
         assert!(visit_with(&portal, "GET / HTTP/1.1\r\nHost: evil.example\r\n\r\n").starts_with("HTTP/1.1 421"));

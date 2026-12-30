@@ -129,7 +129,8 @@ pub enum Command {
     StartTimer(i32),
     /// Show text.
     Message(String),
-    /// Stop listening for the wake word. There is no command to start: that is done at the clock.
+    /// Stop listening for the wake word. There is no command to start: that is done at the clock or its
+    /// setup page.
     WakeWordOff,
     /// The time, in seconds since 1970.
     Time(u32),

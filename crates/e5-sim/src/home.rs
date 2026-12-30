@@ -16,7 +16,10 @@ use e5_link::mic::{Ear, LocalAudio, WakeGate};
 use e5_link::{Identity, LinkKey, Server, Snapshot, Talk, Update, VoiceLink, Wake, mic};
 use e5_net::manager::SETUP_SSID;
 use e5_net::sim::{AccessPoint, SimRadio};
-use e5_net::{Announcer, Event, Manager, Network, Page, Portal, Radio, Secrets, Security, Service as Announced, State};
+use e5_net::{
+    Announcer, Choice, Event, Manager, Network, Page, Portal, Radio, Secrets, Security, Service as Announced, State,
+    WakeWord,
+};
 use e5_wake::Detector;
 
 /// How often a time server is asked while online.
@@ -211,7 +214,7 @@ impl Home {
         Ok(())
     }
 
-    /// Switches the wake word on or off, as someone at the clock would.
+    /// Switches the wake word on or off, as someone at the clock or its setup page would.
     pub fn set_wake_word(&mut self, panel: &mut Panel, on: bool) -> Result<(), String> {
         if on && self.detector.is_none() {
             return Err("there is no wake-word model; start with --wake-word MODEL.json".into());
@@ -234,12 +237,25 @@ impl Home {
         {
             self.note = Some(e);
         }
-        if let Some(network) = self.portal.as_ref().and_then(Portal::chosen) {
-            self.wifi.choose(&mut self.radio, network, now_ms);
+        while let Some(choice) = self.portal.as_ref().and_then(Portal::chosen) {
+            match choice {
+                Choice::Network(network) => {
+                    self.wifi.choose(&mut self.radio, network, now_ms);
+                }
+                Choice::WakeWord(on) => {
+                    if let Err(e) = self.set_wake_word(panel, on) {
+                        self.note = Some(e);
+                    }
+                }
+                Choice::Close => {
+                    let events = self.wifi.close_setup(&mut self.radio);
+                    self.events(&events, panel, now_ms);
+                }
+            }
         }
         let events = self.wifi.tick(&mut self.radio, now_ms);
         self.events(&events, panel, now_ms);
-        self.show_page(now_ms);
+        self.show_page(panel, now_ms);
         self.show_code(panel);
         if self.is_online() && self.time_asked_ms.is_none_or(|t| now_ms - t >= TIME_EVERY_MS) && self.radio.internet() {
             self.time_asked_ms = Some(now_ms);
@@ -272,7 +288,7 @@ impl Home {
                     self.page_until = None;
                     if let Some(address) = self.options.page {
                         self.portal = None;
-                        match Portal::open(address, self.page_content()) {
+                        match Portal::open(address, self.page_content(panel)) {
                             Ok(portal) => self.portal = Some(portal),
                             Err(e) => self.note = Some(e),
                         }
@@ -286,22 +302,26 @@ impl Home {
         }
     }
 
-    fn page_content(&mut self) -> Page {
+    fn page_content(&mut self, panel: &Panel) -> Page {
         Page {
             networks: self.wifi.scan(&mut self.radio),
             busy: self.wifi.state() == State::Joining,
             done: self.wifi.state() == State::Online,
             problem: self.wifi.problem().map(|p| p.to_string()),
             key: self.key.reveal(),
+            wake_word: self
+                .detector
+                .as_ref()
+                .map(|d| WakeWord { phrase: d.manifest().wake_word.clone(), on: panel.wake_word() }),
         }
     }
 
-    fn show_page(&mut self, now_ms: u64) {
+    fn show_page(&mut self, panel: &Panel, now_ms: u64) {
         if self.page_until.is_some_and(|t| now_ms >= t) {
             (self.portal, self.page_until) = (None, None);
         }
         if self.portal.is_some() {
-            let page = self.page_content();
+            let page = self.page_content(panel);
             if let Some(portal) = &self.portal {
                 portal.show(page);
             }

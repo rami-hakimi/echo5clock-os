@@ -80,8 +80,10 @@ No method caused a false alarm. There were 140 words at each level, so differenc
 - The simple methods get worse than doing nothing as soon as someone speaks. They are ruled out.
 
 **No final choice yet.** These are laptops and phones, each with an unknown delay and separate clocks. The Echo has a
-playback copy on the same converter, which should be easier. Ours is the working choice in the simulator. AEC3
-stays a candidate and must be compared again on recordings from the clock itself. It is not part of our programs: it would add
+playback copy on the same converter, which should be easier.
+
+**Both are kept until they have been measured on the clock** (decided by the owner, 2026-12-30). Ours runs in the simulator
+meanwhile. AEC3 must be compared again on recordings from the clock itself. It is not part of our programs: it would add
 C++ code and about 1.4 MB. AEC3's licence and parts are listed in [provenance.md](provenance.md).
 
 ## Repeat it
