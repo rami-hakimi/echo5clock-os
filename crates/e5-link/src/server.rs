@@ -14,7 +14,7 @@ use crate::LinkKey;
 use crate::device::{Command, Snapshot, VoiceEvent};
 use crate::mic::OpenAudio;
 use crate::secure::Close;
-use crate::session::{Identity, Session};
+use crate::session::{Call, Identity, Session};
 use crate::talk::VoiceLink;
 
 /// Connections that have proved they know the key.
@@ -34,8 +34,8 @@ pub enum Update {
     Request {
         /// Connection.
         from: Id,
-        /// Call number, if an answer is wanted.
-        call: Option<u32>,
+        /// What to answer, if an answer is wanted.
+        call: Option<Call>,
         /// What to do.
         command: Command,
     },
@@ -55,8 +55,8 @@ pub enum Fault {
 }
 
 enum Order {
-    Answer(u32, Result<(), String>),
-    VoiceStart,
+    Answer(Call, Result<(), String>),
+    VoiceStart(Option<String>),
     VoiceAudio(OpenAudio),
     VoiceFinish,
     VoiceCancel,
@@ -147,7 +147,7 @@ impl Server {
     }
 
     /// Tells the asker how a request went.
-    pub fn answer(&self, to: Id, call: u32, result: Result<(), String>) {
+    pub fn answer(&self, to: Id, call: Call, result: Result<(), String>) {
         self.order(to, Order::Answer(call, result));
     }
 
@@ -179,9 +179,9 @@ impl Drop for Server {
 }
 
 impl VoiceLink for Server {
-    fn start(&mut self) -> bool {
+    fn start(&mut self, wake_word: Option<&str>) -> bool {
         self.talking = lock(&self.shared.peers).iter().find(|p| p.flags.can_talk.load(Ordering::Relaxed)).map(|p| p.id);
-        self.order_talking(Order::VoiceStart)
+        self.order_talking(Order::VoiceStart(wake_word.map(String::from)))
     }
 
     fn audio(&mut self, audio: OpenAudio) -> bool {
@@ -325,8 +325,8 @@ fn work(
     for order in inbox.try_iter() {
         match order {
             Order::Answer(call, result) => session.answer(call, &result)?,
-            Order::VoiceStart => {
-                session.start_voice(now_ms)?;
+            Order::VoiceStart(wake_word) => {
+                session.start_voice(wake_word.as_deref(), now_ms)?;
             }
             Order::VoiceAudio(audio) => session.audio(&audio)?,
             Order::VoiceFinish => session.finish_voice(now_ms)?,
@@ -355,6 +355,7 @@ mod tests {
             next_alarm: String::new(),
             alarms: String::new(),
             time: "synced",
+            wake: None,
         }
     }
 
@@ -429,10 +430,10 @@ mod tests {
     #[test]
     fn a_cut_connection_ends_a_conversation() {
         let (mut server, key) = server();
-        assert!(!VoiceLink::start(&mut server));
+        assert!(!VoiceLink::start(&mut server, None));
         let (mut stream, mut client) = join(&server, &key);
         stream.write_all(&client.send(89, Writer::new().bool(1, true).uint(2, 4))).unwrap();
-        wait("voice", || VoiceLink::start(&mut server));
+        wait("voice", || VoiceLink::start(&mut server, None));
         assert!(server.alive());
         drop(stream);
         wait("end", || !server.alive());

@@ -12,10 +12,12 @@ use e5_core::Panel;
 use e5_core::supervise::Service;
 use e5_hal::MicState;
 use e5_hal::mock::MockControls;
-use e5_link::{Identity, LinkKey, Server, Snapshot, Talk, Update, VoiceLink, mic};
+use e5_link::mic::{Ear, LocalAudio, WakeGate};
+use e5_link::{Identity, LinkKey, Server, Snapshot, Talk, Update, VoiceLink, Wake, mic};
 use e5_net::manager::SETUP_SSID;
 use e5_net::sim::{AccessPoint, SimRadio};
-use e5_net::{Event, Manager, Network, Page, Portal, Radio, Secrets, Security, State};
+use e5_net::{Announcer, Event, Manager, Network, Page, Portal, Radio, Secrets, Security, Service as Announced, State};
+use e5_wake::Detector;
 
 /// How often a time server is asked while online.
 const TIME_EVERY_MS: u64 = 3_600_000;
@@ -31,17 +33,39 @@ pub struct Options {
     pub page: Option<SocketAddr>,
     /// Sound for the simulated microphone. Without it there is a test tone.
     pub microphone: Vec<f32>,
+    /// Whether Home Assistant can find the clock by itself.
+    pub announce: bool,
+    /// Wake-word model: its manifest.
+    pub wake_model: Option<PathBuf>,
     /// File for passwords and keys.
     pub secrets: Option<PathBuf>,
     /// Whether the simulated router is on and known to the clock.
     pub online: bool,
 }
 
+/// The wake-word detector behind the microphone gate.
+struct Listener(Detector);
+
+impl Ear for Listener {
+    fn hear(&mut self, audio: &LocalAudio) -> bool {
+        self.0.hear(audio.samples())
+    }
+    fn forget(&mut self) {
+        self.0.reset();
+    }
+    fn phrase(&self) -> &str {
+        &self.0.manifest().wake_word
+    }
+    fn languages(&self) -> &[String] {
+        &self.0.manifest().languages
+    }
+}
+
 /// Nobody to talk to.
 struct NoLink;
 
 impl VoiceLink for NoLink {
-    fn start(&mut self) -> bool {
+    fn start(&mut self, _: Option<&str>) -> bool {
         false
     }
     fn audio(&mut self, _: e5_link::OpenAudio) -> bool {
@@ -66,6 +90,8 @@ pub struct Home {
     page_until: Option<u64>,
     /// Home Assistant link.
     pub link: Option<Server>,
+    announcer: Option<Announcer>,
+    detector: Option<Detector>,
     /// Restarts of the link.
     pub link_service: Service,
     /// Conversation.
@@ -73,6 +99,7 @@ pub struct Home {
     chain: Chain,
     asked_to_talk: bool,
     sound_at: usize,
+    said: std::collections::VecDeque<f32>,
     heard_ms: u64,
     time_asked_ms: Option<u64>,
     /// Last thing that happened.
@@ -98,6 +125,7 @@ impl Home {
         let stored = secrets.link_key.as_deref().and_then(LinkKey::parse);
         let damaged = damaged || (secrets.link_key.is_some() && stored.is_none());
         let key = stored.map_or_else(LinkKey::generate, Ok)?;
+        let detector = options.wake_model.as_ref().map(|p| Detector::open(p)).transpose()?;
         let mut neighbour = AccessPoint::new("Neighbour", "somebody else's");
         neighbour.signal = -78;
         let mut cafe = AccessPoint::new("Free Cafe Wi-Fi", "");
@@ -118,11 +146,14 @@ impl Home {
             portal: None,
             page_until: None,
             link: None,
+            announcer: None,
             link_service: Service::default(),
-            talk: Talk::default(),
+            talk: new_talk(detector.as_ref()),
+            detector,
             chain: Chain::new(Method::Full),
             asked_to_talk: false,
             sound_at: 0,
+            said: std::collections::VecDeque::new(),
             heard_ms: 0,
             time_asked_ms: None,
             note: damaged.then(|| "The stored passwords were damaged; set up Wi-Fi and Home Assistant again".into()),
@@ -158,6 +189,7 @@ impl Home {
 
     /// After a power cut. Passwords, keys and the routers outside stay; everything else starts again.
     pub fn restart(&mut self) {
+        self.announcer = None;
         self.link = None;
         self.portal = None;
         self.page_until = None;
@@ -165,7 +197,7 @@ impl Home {
         self.radio.close_setup();
         self.wifi = Manager::new(self.wifi.saved().cloned());
         self.link_service = Service::default();
-        self.talk = Talk::default();
+        self.talk = new_talk(self.detector.as_ref());
         self.chain = Chain::new(Method::Full);
         self.asked_to_talk = false;
         self.heard_ms = 0;
@@ -177,6 +209,21 @@ impl Home {
         let events = self.wifi.open_setup(&mut self.radio, now_ms)?;
         self.events(&events, panel, now_ms);
         Ok(())
+    }
+
+    /// Switches the wake word on or off, as someone at the clock would.
+    pub fn set_wake_word(&mut self, panel: &mut Panel, on: bool) -> Result<(), String> {
+        if on && self.detector.is_none() {
+            return Err("there is no wake-word model; start with --wake-word MODEL.json".into());
+        }
+        panel.set_wake_word(on);
+        Ok(())
+    }
+
+    /// Plays a recording once into the simulated microphone. From then on it is quiet otherwise.
+    pub fn say(&mut self, sound: Vec<f32>) {
+        self.options.microphone = vec![0.0; 16_000];
+        self.said = sound.into();
     }
 
     /// Moves everything on. `ms` is the time since the last call.
@@ -198,6 +245,7 @@ impl Home {
             self.time_asked_ms = Some(now_ms);
             panel.offer_time(e5_time::Source::Ntp, true_ms, now_ms);
         }
+        self.talk.set_wake_word(panel.wake_word());
         self.asked_to_talk |= panel.take_talk_request();
         self.run_link(panel, controls, now_ms);
         self.run_voice(panel, controls, now_ms);
@@ -213,6 +261,7 @@ impl Home {
                 }
                 Event::Offline => {
                     self.note = Some("Wi-Fi lost".into());
+                    self.announcer = None;
                     self.link = None;
                     self.link_service.stopped();
                 }
@@ -271,18 +320,20 @@ impl Home {
 
     fn run_link(&mut self, panel: &mut Panel, controls: &MockControls, now_ms: u64) {
         let Some(address) = self.options.link else { return };
-        let state = Snapshot::of(panel, controls.mic, controls.lux, now_ms);
+        let state = Snapshot::of(panel, controls.mic, controls.lux, self.talk.wake_word().map(Wake::of), now_ms);
         if self.link.as_ref().is_some_and(|l| !l.is_running()) {
             self.note = Some("Link failed; it will restart".into());
             self.link = None;
             self.link_service.failed(now_ms);
         }
+        if self.link.is_none() {
+            self.announcer = None;
+        }
         if self.link.is_none() && self.is_online() && self.link_service.is_due(now_ms) {
             let identity = Identity {
-                name: "echo5clock-sim".into(),
+                name: NAME.into(),
                 friendly_name: "Echo5Clock simulator".into(),
-                // An address from the range set aside for local use; no real device has it.
-                mac: "02:E5:C1:0C:00:01".into(),
+                mac: MAC.into(),
                 version: env!("CARGO_PKG_VERSION").into(),
             };
             match Server::start(address, identity, self.key.clone(), state.clone()) {
@@ -293,6 +344,18 @@ impl Home {
                 Err(e) => {
                     self.note = Some(format!("Link {address}: {e}"));
                     self.link_service.failed(now_ms);
+                }
+            }
+        }
+        if self.options.announce
+            && self.announcer.is_none()
+            && let Some(std::net::SocketAddr::V4(at)) = self.link.as_ref().map(Server::address)
+        {
+            match Announcer::start(announcement(at)) {
+                Ok(announcer) => self.announcer = Some(announcer),
+                Err(e) => {
+                    self.note = Some(format!("Not announced: {e}"));
+                    self.options.announce = false;
                 }
             }
         }
@@ -316,7 +379,8 @@ impl Home {
                 Update::Closed(why) => self.note = Some(format!("Home Assistant left: {why:?}")),
             }
         }
-        link.publish(Snapshot::of(panel, controls.mic, controls.lux, now_ms));
+        let wake = self.talk.wake_word().map(Wake::of);
+        link.publish(Snapshot::of(panel, controls.mic, controls.lux, wake, now_ms));
     }
 
     fn run_voice(&mut self, panel: &mut Panel, controls: &mut MockControls, now_ms: u64) {
@@ -333,20 +397,50 @@ impl Home {
         if self.asked_to_talk {
             self.asked_to_talk = false;
             say(self.talk.press(controls, link, now_ms));
-            self.heard_ms = now_ms;
         }
         say(self.talk.tick(controls, link, now_ms));
-        while self.talk.is_listening() && self.heard_ms + 16 <= now_ms {
+        if !self.talk.wants_audio() {
+            self.heard_ms = now_ms;
+        }
+        while self.talk.wants_audio() && self.heard_ms + 16 <= now_ms {
             self.heard_ms += 16;
             // The mute is hardware: once it is on, the converter delivers silence whatever the software does.
             let live = controls.mic == MicState::Live;
-            let block =
-                std::array::from_fn(
-                    |_| if live { next_sample(&self.options.microphone, &mut self.sound_at) } else { 0.0 },
-                );
+            let block = std::array::from_fn(|_| {
+                let other = || next_sample(&self.options.microphone, &mut self.sound_at);
+                let sample = self.said.pop_front().unwrap_or_else(other);
+                if live { sample } else { 0.0 }
+            });
             let clean = self.chain.process(&[0.0; mic::BLOCK], &block);
-            say(self.talk.microphone(controls, link, &clean.map(to_i16)));
+            say(self.talk.microphone(controls, link, &clean.map(to_i16), now_ms));
         }
+    }
+}
+
+const NAME: &str = "echo5clock-sim";
+/// An address from the range set aside for local use; no real device has it.
+const MAC: &str = "02:E5:C1:0C:00:01";
+
+fn new_talk(detector: Option<&Detector>) -> Talk {
+    Talk::with_wake_word(detector.map(|d| WakeGate::new(Box::new(Listener(d.clone())))))
+}
+
+/// What Home Assistant needs to know to offer the clock. The key is never part of it.
+fn announcement(at: std::net::SocketAddrV4) -> Announced {
+    let fact = |key: &str, value: &str| (key.to_owned(), value.to_owned());
+    Announced {
+        kind: "_esphomelib._tcp".into(),
+        name: NAME.into(),
+        address: *at.ip(),
+        prefix: 8,
+        port: at.port(),
+        facts: vec![
+            fact("friendly_name", "Echo5Clock simulator"),
+            fact("mac", &MAC.replace(':', "").to_lowercase()),
+            fact("version", env!("CARGO_PKG_VERSION")),
+            fact("network", "wifi"),
+            fact("api_encryption", "Noise_NNpsk0_25519_ChaChaPoly_SHA256"),
+        ],
     }
 }
 

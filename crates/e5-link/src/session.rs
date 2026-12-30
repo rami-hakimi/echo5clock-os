@@ -3,7 +3,7 @@
 use e5_hal::MicState;
 
 use crate::LinkKey;
-use crate::device::{Command, Snapshot, VoiceEvent};
+use crate::device::{Command, Snapshot, VoiceEvent, Wake};
 use crate::mic::OpenAudio;
 use crate::secure::{Close, Secure};
 use crate::wire::{Fields, Malformed, Writer};
@@ -63,8 +63,11 @@ mod id {
     pub const VOICE_START_REPLY: u16 = 91;
     pub const VOICE_EVENT: u16 = 92;
     pub const VOICE_AUDIO: u16 = 106;
+    pub const ANNOUNCE: u16 = 119;
+    pub const ANNOUNCE_DONE: u16 = 120;
     pub const VOICE_CONFIG: u16 = 121;
     pub const VOICE_CONFIG_REPLY: u16 = 122;
+    pub const VOICE_SET_CONFIG: u16 = 123;
     pub const SET_KEY: u16 = 124;
     pub const SET_KEY_REPLY: u16 = 125;
     pub const ACTION_REPLY: u16 = 131;
@@ -95,6 +98,9 @@ const TEXT: u32 = 3;
 /// Actions report whether they worked, without returning data.
 const STATUS_ONLY: u32 = 100;
 
+/// Name of the one wake word towards Home Assistant.
+const WAKE_ID: &str = "wake_word";
+
 /// How the clock introduces itself.
 #[derive(Clone, Debug)]
 pub struct Identity {
@@ -108,13 +114,22 @@ pub struct Identity {
     pub version: String,
 }
 
-/// A request and, if an answer is wanted, its number.
+/// Something that waits for an answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Call {
+    /// An action, with its number.
+    Action(u32),
+    /// Text to show, sent as an announcement.
+    Announcement,
+}
+
+/// A request and, if an answer is wanted, where it goes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Request {
     /// What to do.
     pub command: Command,
-    /// Number to pass to [`Session::answer`].
-    pub call: Option<u32>,
+    /// What to pass to [`Session::answer`].
+    pub call: Option<Call>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -134,6 +149,8 @@ struct Inner {
     time_asked: bool,
     voice_offered: bool,
     voice: Voice,
+    answered: bool,
+    wake: Option<Wake>,
     goodbye: bool,
 }
 
@@ -161,6 +178,8 @@ impl Session {
                 time_asked: false,
                 voice_offered: false,
                 voice: Voice::Idle,
+                answered: false,
+                wake: None,
                 goodbye: false,
             },
             since_ms: now_ms,
@@ -234,6 +253,9 @@ impl Session {
 
     /// Reports the clock's state. Only what changed is sent.
     pub fn update(&mut self, now: &Snapshot) -> Result<(), Close> {
+        if self.inner.wake != now.wake {
+            self.inner.wake.clone_from(&now.wake);
+        }
         if self.inner.states_wanted {
             send_states(&mut self.secure, self.inner.sent.as_ref(), now)?;
             self.inner.sent = Some(now.clone());
@@ -241,21 +263,28 @@ impl Session {
         Ok(())
     }
 
-    /// Answers a request that has a call number.
-    pub fn answer(&mut self, call: u32, result: &Result<(), String>) -> Result<(), Close> {
+    /// Answers a request.
+    pub fn answer(&mut self, call: Call, result: &Result<(), String>) -> Result<(), Close> {
+        let Call::Action(call) = call else {
+            return self.secure.send(id::ANNOUNCE_DONE, &Writer::new().bool(1, result.is_ok()).done());
+        };
         let error = result.as_ref().err().map_or("", String::as_str);
         let reply = Writer::new().uint(1, call).bool(2, result.is_ok()).text(3, error);
         self.secure.send(id::ACTION_REPLY, &reply.done())
     }
 
     /// Asks Home Assistant to listen. Returns false if it is not ready for that.
-    pub fn start_voice(&mut self, now_ms: u64) -> Result<bool, Close> {
+    ///
+    /// The wake word is sent as text, so that only one of several devices answers. Its sound is never sent.
+    pub fn start_voice(&mut self, wake_word: Option<&str>, now_ms: u64) -> Result<bool, Close> {
         if !self.can_talk() || self.inner.voice != Voice::Idle {
             return Ok(false);
         }
         self.inner.voice = Voice::Asked(now_ms);
+        self.inner.answered = false;
         // Flag 1: Home Assistant decides when the person has finished speaking.
-        self.secure.send(id::VOICE_START, &Writer::new().bool(1, true).uint(3, 1).float(4, 0.0).done())?;
+        let start = Writer::new().bool(1, true).uint(3, 1).text(5, wake_word.unwrap_or(""));
+        self.secure.send(id::VOICE_START, &start.done())?;
         Ok(true)
     }
 
@@ -371,9 +400,26 @@ impl Inner {
                     self.voice_event(event);
                 }
             }
-            id::VOICE_EVENT => self.progress(content, now_ms)?,
-            // No wake words are offered.
-            id::VOICE_CONFIG => link.send(id::VOICE_CONFIG_REPLY, &[])?,
+            id::VOICE_EVENT => self.progress(link, content, now_ms)?,
+            // Wake words that Home Assistant offers to install are ignored.
+            id::VOICE_CONFIG => link.send(id::VOICE_CONFIG_REPLY, &self.wake_words())?,
+            id::VOICE_SET_CONFIG => {
+                let mut wanted = false;
+                for field in Fields::new(content) {
+                    if let (1, v) = field? {
+                        wanted |= v.text()? == WAKE_ID;
+                    }
+                }
+                // Switching on is only possible at the clock, so asking for it changes nothing.
+                if !wanted {
+                    self.request(Command::WakeWordOff, None);
+                }
+            }
+            id::ANNOUNCE => {
+                // There is no speaker, so the text is shown. A request to listen afterwards is ignored.
+                let text = one(content, 2)?.map(|v| v.text()).transpose()?.unwrap_or("");
+                self.request(Command::Message(text.to_owned()), Some(Call::Announcement));
+            }
             // The key can only be changed at the device. No "success" field means false.
             id::SET_KEY => link.send(id::SET_KEY_REPLY, &[])?,
             // Newer clients may send messages this version does not know.
@@ -382,7 +428,7 @@ impl Inner {
         Ok(())
     }
 
-    fn request(&mut self, command: Command, call: Option<u32>) {
+    fn request(&mut self, command: Command, call: Option<Call>) {
         self.requests.push(Request { command, call });
     }
 
@@ -392,8 +438,9 @@ impl Inner {
 
     fn info(&self) -> Vec<u8> {
         let i = &self.identity;
-        // Features: voice assistant, with audio over this connection. No speaker: its safe limits are not known.
-        let voice = 1 | 4;
+        // Features: voice assistant, with audio over this connection, and announcements, which are shown as text.
+        // No speaker: its safe limits are not known. No conversations started from outside.
+        let voice = 1 | 4 | 16;
         Writer::new()
             .text(2, &i.name)
             .text(3, &i.mac)
@@ -406,6 +453,14 @@ impl Inner {
             .uint(17, voice)
             .bool(19, true)
             .done()
+    }
+
+    fn wake_words(&self) -> Vec<u8> {
+        let Some(wake) = &self.wake else { return Vec::new() };
+        let word = Writer::new().text(1, WAKE_ID).text(2, &wake.phrase);
+        let word = wake.languages.iter().fold(word, |w, l| w.text(3, l));
+        let reply = Writer::new().bytes(1, &word.done());
+        if wake.on { reply.text(2, WAKE_ID) } else { reply }.uint(3, 1).done()
     }
 
     fn action(&mut self, link: &mut Secure, content: &[u8]) -> Result<(), Close> {
@@ -437,11 +492,11 @@ impl Inner {
                 return link.send(id::ACTION_REPLY, &reply.done());
             }
         };
-        self.request(command, Some(call).filter(|c| *c != 0));
+        self.request(command, (call != 0).then_some(Call::Action(call)));
         Ok(())
     }
 
-    fn progress(&mut self, content: &[u8], now_ms: u64) -> Result<(), Close> {
+    fn progress(&mut self, link: &mut Secure, content: &[u8], now_ms: u64) -> Result<(), Close> {
         let (mut kind, mut data) = (0, Vec::new());
         for field in Fields::new(content) {
             match field? {
@@ -454,6 +509,10 @@ impl Inner {
                 }
                 _ => {}
             }
+        }
+        if kind == 8 {
+            // Spoken answers are ready. Home Assistant waits until they have been played, and nothing is.
+            link.send(id::ANNOUNCE_DONE, &Writer::new().bool(1, true).done())?;
         }
         if self.voice == Voice::Idle {
             return Ok(());
@@ -477,7 +536,13 @@ impl Inner {
                     self.voice_event(VoiceEvent::Heard(find("text")));
                 }
             }
-            7 => self.voice_event(VoiceEvent::Answer(find("text"))),
+            // The answer comes with the end of thinking, or, from older versions, only as text to speak.
+            6 | 7 => {
+                let answer = find(if kind == 6 { "speech" } else { "text" });
+                if !answer.is_empty() && !std::mem::replace(&mut self.answered, true) {
+                    self.voice_event(VoiceEvent::Answer(answer));
+                }
+            }
             _ => {}
         }
         Ok(())
@@ -604,6 +669,7 @@ mod tests {
             next_alarm: "none".into(),
             alarms: "none".into(),
             time: "synced",
+            wake: None,
         }
     }
 
@@ -681,9 +747,9 @@ mod tests {
         let run = Writer::new().fixed32(1, key::ADD_ALARM).bytes(2, &arg("07:30")).bytes(2, &arg("daily")).uint(3, 9);
         s.receive(&c.send(id::RUN_ACTION, run), 0).unwrap();
         let command = Command::AddAlarm("07:30".into(), "daily".into());
-        assert_eq!(s.take_requests(), [Request { command, call: Some(9) }]);
+        assert_eq!(s.take_requests(), [Request { command, call: Some(Call::Action(9)) }]);
         s.take_output();
-        s.answer(9, &Err("no room".into())).unwrap();
+        s.answer(Call::Action(9), &Err("no room".into())).unwrap();
         let reply = Writer::new().uint(1, 9).text(3, "no room").done();
         assert_eq!(c.receive(&s.take_output()), [(id::ACTION_REPLY, reply)]);
         s.receive(&c.send(id::RUN_ACTION, Writer::new().fixed32(1, 5555).uint(3, 10)), 0).unwrap();
@@ -735,21 +801,21 @@ mod tests {
         gate.open_by_person(&mut controls).unwrap();
         let audio = gate.pass(&mut controls, &[256; BLOCK]).unwrap();
 
-        assert_eq!(s.start_voice(0), Ok(false), "nobody listens");
+        assert_eq!(s.start_voice(None, 0), Ok(false), "nobody listens");
         // Unencrypted audio is not accepted as an alternative.
         s.receive(&c.send(id::VOICE_SUBSCRIBE, Writer::new().bool(1, true)), 0).unwrap();
-        assert_eq!(s.start_voice(0), Ok(false));
+        assert_eq!(s.start_voice(None, 0), Ok(false));
         s.receive(&c.send(id::VOICE_SUBSCRIBE, Writer::new().bool(1, true).uint(2, 4)), 0).unwrap();
 
         // Whatever Home Assistant sends, no audio leaves before the clock itself has started.
-        for kind in [id::VOICE_START, id::VOICE_START_REPLY, id::VOICE_EVENT, 119] {
+        for kind in [id::VOICE_START, id::VOICE_START_REPLY, id::VOICE_EVENT] {
             s.receive(&c.send(kind, Writer::new().uint(1, 1).bool(4, true)), 0).unwrap();
             s.audio(&audio).unwrap();
         }
         assert!(s.take_output().is_empty() && s.take_requests().is_empty());
 
-        assert_eq!(s.start_voice(0), Ok(true));
-        assert_eq!(s.start_voice(0), Ok(false), "one at a time");
+        assert_eq!(s.start_voice(None, 0), Ok(true));
+        assert_eq!(s.start_voice(None, 0), Ok(false), "one at a time");
         s.audio(&audio).unwrap();
         assert_eq!(c.receive(&s.take_output()).len(), 1, "no audio before Home Assistant is ready");
         s.receive(&c.send(id::VOICE_START_REPLY, Writer::new()), 0).unwrap();
@@ -778,15 +844,71 @@ mod tests {
     }
 
     #[test]
+    fn the_answer_is_shown_once_with_or_without_speech_output() {
+        let event = |kind, name: &str, text: &str| {
+            let data = Writer::new().text(1, name).text(2, text).done();
+            Writer::new().uint(1, kind).bytes(2, &data)
+        };
+        for (events, expected) in [
+            (vec![event(6, "speech", "done"), event(7, "text", "done")], vec!["done"]),
+            (vec![event(6, "speech", "done")], vec!["done"]),
+            (vec![event(6, "speech", ""), event(7, "text", "done")], vec!["done"]),
+            (vec![event(6, "speech", "")], vec![]),
+        ] {
+            let (mut s, mut c) = joined();
+            s.receive(&c.send(id::VOICE_SUBSCRIBE, Writer::new().bool(1, true).uint(2, 4)), 0).unwrap();
+            s.start_voice(Some("Hello Clock"), 0).unwrap();
+            let sent = c.receive(&s.take_output());
+            assert_eq!(sent[0].1, Writer::new().bool(1, true).uint(3, 1).text(5, "Hello Clock").done());
+            events.into_iter().for_each(|e| s.receive(&c.send(id::VOICE_EVENT, e), 0).unwrap());
+            let answers = expected.into_iter().map(|a| Command::Voice(VoiceEvent::Answer(a.into())));
+            assert_eq!(commands(&mut s), answers.collect::<Vec<_>>());
+            assert!(s.take_output().is_empty());
+            s.receive(&c.send(id::VOICE_EVENT, event(8, "url", "http://x")), 0).unwrap();
+            assert_eq!(c.receive(&s.take_output()), [(id::ANNOUNCE_DONE, vec![8, 1])], "nothing to wait for");
+        }
+    }
+
+    #[test]
+    fn the_wake_word_can_be_switched_off_but_not_on_from_outside() {
+        let (mut s, mut c) = joined();
+        s.receive(&c.send(id::VOICE_CONFIG, Writer::new()), 0).unwrap();
+        assert_eq!(c.receive(&s.take_output()), [(id::VOICE_CONFIG_REPLY, vec![])], "no detector");
+        for on in [false, true] {
+            let wake = Wake { phrase: "Hello Clock".into(), languages: vec!["en".into()], on };
+            s.update(&Snapshot { wake: Some(wake), ..snapshot() }).unwrap();
+            s.receive(&c.send(id::VOICE_CONFIG, Writer::new()), 0).unwrap();
+            let word = Writer::new().text(1, WAKE_ID).text(2, "Hello Clock").text(3, "en").done();
+            let expected = Writer::new().bytes(1, &word).text(2, if on { WAKE_ID } else { "" }).uint(3, 1).done();
+            assert_eq!(c.receive(&s.take_output()), [(id::VOICE_CONFIG_REPLY, expected)]);
+        }
+        s.receive(&c.send(id::VOICE_SET_CONFIG, Writer::new().text(1, WAKE_ID)), 0).unwrap();
+        assert!(commands(&mut s).is_empty());
+        s.receive(&c.send(id::VOICE_SET_CONFIG, Writer::new().text(1, "other")), 0).unwrap();
+        s.receive(&c.send(id::VOICE_SET_CONFIG, Writer::new()), 0).unwrap();
+        assert_eq!(commands(&mut s), [Command::WakeWordOff, Command::WakeWordOff]);
+    }
+
+    #[test]
+    fn announcements_become_text_and_never_open_the_microphone() {
+        let (mut s, mut c) = joined();
+        s.receive(&c.send(id::ANNOUNCE, Writer::new().text(1, "http://x").text(2, "Dinner").bool(4, true)), 0).unwrap();
+        let request = Request { command: Command::Message("Dinner".into()), call: Some(Call::Announcement) };
+        assert_eq!(s.take_requests(), [request]);
+        s.answer(Call::Announcement, &Ok(())).unwrap();
+        assert_eq!(c.receive(&s.take_output()), [(id::ANNOUNCE_DONE, vec![8, 1])]);
+    }
+
+    #[test]
     fn voice_gives_up_without_an_answer() {
         let (mut s, mut c) = joined();
         s.receive(&c.send(id::VOICE_SUBSCRIBE, Writer::new().bool(1, true).uint(2, 4)), 0).unwrap();
-        s.start_voice(0).unwrap();
+        s.start_voice(None, 0).unwrap();
         s.tick(4999).unwrap();
         assert!(s.take_requests().is_empty());
         s.tick(5000).unwrap();
         assert_eq!(commands(&mut s), [Command::Voice(VoiceEvent::Failed("no answer".into()))]);
-        assert_eq!(s.start_voice(5000), Ok(true), "it can be tried again");
+        assert_eq!(s.start_voice(None, 5000), Ok(true), "it can be tried again");
     }
 
     #[test]

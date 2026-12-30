@@ -8,12 +8,14 @@
 
 pub mod http;
 pub mod manager;
+pub mod mdns;
 pub mod portal;
 pub mod secrets;
 pub mod sim;
 pub mod wifi;
 
 pub use manager::{Event, Manager, State};
+pub use mdns::{Announcer, Service};
 pub use portal::{Page, Portal};
 pub use secrets::Secrets;
 pub use wifi::{JoinError, Joining, Network, Passphrase, Radio, Security, Seen, Ssid};

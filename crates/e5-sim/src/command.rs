@@ -35,12 +35,15 @@ wifi password new|old        someone changes the router's password
 wifi setup                   open Wi-Fi setup, as holding both volume buttons does
 wifi join NAME PASSWORD      choose a network in setup
 wifi status                  where the connection stands
+wake on|off                  listen for the wake word (needs --wake-word)
+say FILE.wav                 play a recording once into the simulated microphone
 key                          the key to type into Home Assistant
 link crash|cut               make the Home Assistant link fail
 advance LENGTH               move time on
 show                         print the display
 snapshot FILE.png            save the window's picture
-expect time HH:MM | unknown | ringing | quiet | dark | online | offline | listening | deaf
+expect time HH:MM | unknown | ringing | quiet | dark | online | offline | listening | deaf |
+       wake | nowake | message | nomessage
 quit";
 
 /// What the caller has to do after a command.
@@ -161,6 +164,18 @@ pub fn run(sim: &mut Sim, line: &str) -> Result<Outcome, String> {
             }
         }
         "wifi" => reply = wifi(sim, rest)?,
+        "wake" => {
+            let on = match rest {
+                "on" => true,
+                "off" => false,
+                _ => return Err("use on or off".into()),
+            };
+            sim.home.set_wake_word(&mut sim.rt.panel, on)?;
+        }
+        "say" => {
+            let data = std::fs::read(rest).map_err(|e| format!("{rest}: {e}"))?;
+            sim.home.say(e5_audio::wav::read(&data).map_err(|e| format!("{rest}: {e}"))?);
+        }
         "key" => reply = sim.home.key(),
         "link" => {
             let link = sim.home.link.as_ref().ok_or("the link is not running")?;
@@ -311,6 +326,10 @@ fn expect(sim: &Sim, what: &str) -> Result<(), String> {
         ("offline", _) => (!sim.home.is_online(), "it is online".into()),
         ("listening", _) => (sim.home.talk.is_listening(), "the microphone is closed".into()),
         ("deaf", _) => (!sim.home.talk.is_listening(), "the microphone is open".into()),
+        ("wake", _) => (sim.rt.panel.wake_word(), "the wake word is off".into()),
+        ("nowake", _) => (!sim.rt.panel.wake_word(), "the wake word is on".into()),
+        ("message", _) => (sim.rt.panel.has_message(), "no message".into()),
+        ("nomessage", _) => (!sim.rt.panel.has_message(), "there is a message".into()),
         ("dark", _) => (dark, "the display is lit".into()),
         _ => return Err("unknown expectation".into()),
     };
@@ -460,6 +479,9 @@ mod tests {
             "advance 32000h",
             "board x",
             "fly",
+            "wake on",
+            "wake maybe",
+            "say /no/such.wav",
             "snapshot /no/such/dir/x.png",
             "expect nothing",
         ] {

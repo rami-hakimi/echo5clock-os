@@ -60,7 +60,12 @@ target\release\e5-sim.exe --setup-page --home-assistant --state my-clock.txt
 - **Setup page:** press **Wi-Fi setup** and open http://127.0.0.1:8053. On a real clock, hold both volume buttons.
 - **Home Assistant on this PC:** add the ESPHome integration with host 127.0.0.1 and port 6053. Type `key` in the terminal
   for the encryption key. Home Assistant on another computer cannot reach the simulator, on purpose.
-- **Microphone:** a test tone, or `--microphone FILE.wav`. Your real microphone is never used.
+- **Microphone:** a test tone, or `--microphone FILE.wav`. `say FILE.wav` plays a recording once. Your real microphone is
+  never used.
+- **Wake word:** `--wake-word MODEL.json`, then type `wake on`. See [wake-word.md](wake-word.md).
+- **Being found:** `--announce` lets Home Assistant on the same computer find the simulator. Linux only.
+- **Voice assistant in Home Assistant:** choose a speech recogniser **and** speech output. Home Assistant refuses to start without
+  speech output, although the clock only shows the answer.
 - With `--state`, passwords and the key are kept in `my-clock.txt.secrets`. Do not share that file.
 
 Commands for trouble: `wifi off`, `wifi internet off`, `wifi password new`, `link cut`, `link crash`. `help` lists all.
@@ -80,7 +85,8 @@ python tools\check.py          # format, lints, tests
 python tools\check.py --arm    # also compile for 32- and 64-bit ARM
 ```
 
-`tools\ha_client_test.py` and `tools/ha_full_test.py` test against Home Assistant; each says at the top how to run it.
+`tools\ha_client_test.py`, `tools/ha_full_test.py` and `tools/ha_voice_test.py` test against Home Assistant; each says at the
+top how to run it.
 
 The ARM check needs these once:
 `rustup target add armv7-unknown-linux-musleabihf aarch64-unknown-linux-musl`.

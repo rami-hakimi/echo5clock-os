@@ -30,6 +30,8 @@ NETWORK, all on this computer only:
   --home-assistant [ADDRESS]  accept Home Assistant (default 127.0.0.1:6053)
   --setup-page [ADDRESS]      serve the Wi-Fi setup page while setup is open (default 127.0.0.1:8053)
   --microphone FILE.wav       sound for the simulated microphone (16 kHz, one channel, 16 bits)
+  --announce                  let Home Assistant on this computer find the clock (Linux only)
+  --wake-word MODEL.json      a microWakeWord model; then switch it on with the command: wake on
 With --state FILE, passwords and keys are kept in FILE with .secrets added.
 
 Commands can be typed in the terminal while the window is open. Type help for a list.
@@ -61,6 +63,8 @@ fn run() -> Result<(), String> {
             "--zone" => zone = Some(value()?),
             "--state" => state = Some(std::path::PathBuf::from(value()?)),
             "--script" => script = Some(value()?),
+            "--announce" => home.announce = true,
+            "--wake-word" => home.wake_model = Some(value()?.into()),
             "--cold" => cold = true,
             "--headless" => headless = true,
             "--microphone" => {

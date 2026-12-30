@@ -30,11 +30,32 @@ pub struct Snapshot {
     pub alarms: String,
     /// Where the time stands.
     pub time: &'static str,
+    /// Wake word, if there is a detector.
+    pub wake: Option<Wake>,
+}
+
+/// The wake word as Home Assistant sees it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Wake {
+    /// What to say.
+    pub phrase: String,
+    /// Languages it works for.
+    pub languages: Vec<String>,
+    /// Whether the clock listens for it.
+    pub on: bool,
+}
+
+impl Wake {
+    /// Reads the detector.
+    pub fn of(gate: &crate::mic::WakeGate) -> Self {
+        let ear = gate.ear();
+        Self { phrase: ear.phrase().into(), languages: ear.languages().into(), on: gate.is_on() }
+    }
 }
 
 impl Snapshot {
     /// Reads the clock.
-    pub fn of(panel: &Panel, mic: MicState, lux: Option<f32>, now_ms: u64) -> Self {
+    pub fn of(panel: &Panel, mic: MicState, lux: Option<f32>, wake: Option<Wake>, now_ms: u64) -> Self {
         let settings = panel.settings(now_ms);
         let days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
         let next_alarm = panel.alarms().next().map_or("none".into(), |(_, at)| {
@@ -53,6 +74,7 @@ impl Snapshot {
             alarms += "...";
         }
         Self {
+            wake,
             volume: settings.volume,
             brightness: settings.brightness.unwrap_or(0),
             twelve_hours: settings.hours == HourMode::H12,
@@ -107,6 +129,8 @@ pub enum Command {
     StartTimer(i32),
     /// Show text.
     Message(String),
+    /// Stop listening for the wake word. There is no command to start: that is done at the clock.
+    WakeWordOff,
     /// The time, in seconds since 1970.
     Time(u32),
     /// Progress of a conversation. Handled by whoever runs the microphone.
@@ -144,6 +168,7 @@ impl Command {
                     return Err("time not accepted".into());
                 }
             }
+            Self::WakeWordOff => panel.set_wake_word(false),
             Self::Voice(_) => {}
         }
         Ok(())
@@ -178,7 +203,7 @@ mod tests {
             assert!(run(bad.clone()).is_err(), "{bad:?}");
         }
         p.tick(0);
-        let s = Snapshot::of(&p, MicState::Unknown, Some(3.4), 0);
+        let s = Snapshot::of(&p, MicState::Unknown, Some(3.4), None, 0);
         assert_eq!((s.volume, s.brightness, s.twelve_hours, s.time), (55, 0, true, "synced"));
         assert_eq!(s.alarms, "1: 07:30 mon,tue,wed,thu,fri; 2: 23:59 once");
         assert_eq!(s.next_alarm, "Mon 23:59");
@@ -191,6 +216,6 @@ mod tests {
         for _ in 0..32 {
             p.add_alarm(7, 30, Days::parse("mon,tue,thu").unwrap()).unwrap();
         }
-        assert!(Snapshot::of(&p, MicState::Live, None, 0).alarms.len() <= 255);
+        assert!(Snapshot::of(&p, MicState::Live, None, None, 0).alarms.len() <= 255);
     }
 }

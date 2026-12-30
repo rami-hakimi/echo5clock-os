@@ -20,6 +20,7 @@ e5-update.workspace = true
 e5-link.workspace = true
 e5-net.workspace = true
 e5-audio.workspace = true
+e5-wake.workspace = true
 minifb = { workspace = true, optional = true }
 
 [features]

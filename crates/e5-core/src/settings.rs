@@ -20,6 +20,8 @@ pub struct Settings {
     pub volume: u8,
     /// Fixed display level, or `None` for automatic.
     pub brightness: Option<u8>,
+    /// Whether the clock listens for its wake word. Off until someone switches it on at the clock.
+    pub wake_word: bool,
     /// Last known time. Only ever used as "at least this late", never shown.
     pub last_seen: Option<Unix>,
     /// Alarms.
@@ -33,6 +35,7 @@ impl Default for Settings {
             hours: HourMode::H24,
             volume: 30,
             brightness: None,
+            wake_word: false,
             last_seen: None,
             alarms: Vec::new(),
         }
@@ -56,6 +59,9 @@ impl Settings {
         let _ = writeln!(t, "hours {hours}\nvolume {}", self.volume);
         if let Some(level) = self.brightness {
             let _ = writeln!(t, "brightness {level}");
+        }
+        if self.wake_word {
+            t += "wake on\n";
         }
         if let Some(at) = self.last_seen {
             let _ = writeln!(t, "seen {at}");
@@ -97,6 +103,13 @@ impl Settings {
             }
             "volume" => self.volume = value.parse().ok().filter(|v| *v <= 100)?,
             "brightness" => self.brightness = Some(value.parse().ok().filter(|v| *v > 0)?),
+            "wake" => {
+                self.wake_word = match value {
+                    "on" => true,
+                    "off" => false,
+                    _ => return None,
+                }
+            }
             "seen" => self.last_seen = Some(value.parse().ok()?),
             "alarm" => {
                 let alarm = read_alarm(value)?;
@@ -142,6 +155,7 @@ mod tests {
             hours: HourMode::H12,
             volume: 55,
             brightness: Some(9),
+            wake_word: true,
             last_seen: Some(1_798_588_800),
             alarms: vec![alarm(1, 7, "weekdays", true), alarm(4, 23, "once", false)],
         }
@@ -158,6 +172,10 @@ mod tests {
         let text = sample().to_text().replace("volume 55", "volume 555");
         let (s, bad) = Settings::from_text(&text).unwrap();
         assert_eq!((s.volume, s.alarms.len(), bad), (30, 2, 1));
+        for (value, bad) in [("off", 0), ("ON", 1), ("", 1)] {
+            let (s, found) = Settings::from_text(&format!("{HEADER}\nwake {value}\n")).unwrap();
+            assert_eq!((s.wake_word, found), (false, bad), "only a clear yes switches listening on");
+        }
         assert_eq!(Settings::from_text("something else\n"), None);
         assert_eq!(Settings::from_text(&format!("{HEADER}\n{}", "x".repeat(Settings::MAX_BYTES))), None);
     }

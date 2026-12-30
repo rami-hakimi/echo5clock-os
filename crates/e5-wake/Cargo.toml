@@ -1,0 +1,15 @@
+[package]
+name = "e5-wake"
+description = "Wake-word detection on the device itself"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+e5-audio.workspace = true

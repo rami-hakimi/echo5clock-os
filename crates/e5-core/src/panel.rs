@@ -190,6 +190,16 @@ impl Panel {
         self.settings.brightness = level.map(|l| l.max(1));
     }
 
+    /// Whether the clock may listen for its wake word.
+    pub fn wake_word(&self) -> bool {
+        self.settings.wake_word
+    }
+
+    /// Switches listening for the wake word on or off. Only something done at the clock may switch it on.
+    pub fn set_wake_word(&mut self, on: bool) {
+        self.settings.wake_word = on;
+    }
+
     /// Adds an alarm.
     pub fn add_alarm(&mut self, hour: u8, minute: u8, days: Days) -> Result<u32, Refused> {
         self.alarms.add(hour, minute, days)

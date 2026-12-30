@@ -50,7 +50,8 @@ async def until(what, seconds=60):
     return None
 
 
-async def use(web, sim, start_sim):
+async def login(web):
+    """Creates the first user. Returns the login token and a function for requests."""
     async def onboarding():
         async with web.get(f"{HOST}/api/onboarding") as r:
             return r.status == 200
@@ -60,13 +61,19 @@ async def use(web, sim, start_sim):
         code = (await r.json())["auth_code"]
     form = {"client_id": HOST + "/", "grant_type": "authorization_code", "code": code}
     async with web.post(f"{HOST}/auth/token", data=form) as r:
-        head = {"Authorization": "Bearer " + (await r.json())["access_token"]}
+        token = (await r.json())["access_token"]
+    head = {"Authorization": "Bearer " + token}
 
     async def call(method, path, body=None):
         async with web.request(method, HOST + path, json=body, headers=head) as r:
             text = await r.text()
             return r.status, json.loads(text) if text.startswith(("{", "[")) else text
 
+    return token, call
+
+
+async def use(web, sim, start_sim):
+    _, call = await login(web)
     key = sim("key").split()[1]
 
     async def add(noise_psk):
@@ -134,6 +141,34 @@ async def use(web, sim, start_sim):
     check("no ESPHome errors in the log", not bad, "\n".join(bad[:3]))
 
 
+def start(program, folder, *options):
+    """Starts the simulator. Returns it and a function that runs a command in it."""
+    p = subprocess.Popen([program, "--headless", "--state", str(folder / "clock.txt"), "--home-assistant",
+                          "127.0.0.1:16053", *options], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
+
+    def run(command, answer=True):
+        p.stdin.write(command + "\n")
+        p.stdin.flush()
+        while answer:
+            line = p.stdout.readline()
+            if not line:
+                raise SystemExit("the simulator has stopped")
+            if line.startswith(("ok", "error")):
+                return line.strip()
+            if not line.startswith("note"):
+                raise SystemExit(f"'{command}' came after a command with several lines of answer")
+    return p, run
+
+
+def stop(running):
+    for p in reversed(list(running)):
+        p.terminate()
+        try:
+            p.wait(20)
+        except subprocess.TimeoutExpired:
+            p.kill()
+
+
 async def main(program):
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         folder = pathlib.Path(folder)
@@ -141,17 +176,8 @@ async def main(program):
         running = []
 
         def start_sim():
-            p = subprocess.Popen([program, "--headless", "--state", str(folder / "clock.txt"), "--home-assistant",
-                                  "127.0.0.1:16053"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
+            p, run = start(program, folder)
             running.append(p)
-
-            def run(command, answer=True):
-                p.stdin.write(command + "\n")
-                p.stdin.flush()
-                while answer:
-                    line = p.stdout.readline().strip()
-                    if not line.startswith("note"):
-                        return line
             return run
 
         sim = start_sim()
@@ -163,12 +189,7 @@ async def main(program):
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=120)) as web:
                 await use(web, sim, start_sim)
         finally:
-            for p in reversed(running):
-                p.terminate()
-                try:
-                    p.wait(20)
-                except subprocess.TimeoutExpired:
-                    p.kill()
+            stop(running)
 
 
 if __name__ == "__main__":

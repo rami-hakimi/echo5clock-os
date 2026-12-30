@@ -120,7 +120,7 @@ async def everything(sim, state, program):
     client = await connect(sim, key)
     info = await client.device_info()
     check("device information", info.name == "echo5clock-sim" and info.api_encryption_supported, info.model)
-    check("no speaker is offered", info.voice_assistant_feature_flags == 1 | 4)
+    check("no speaker and no conversations from outside", info.voice_assistant_feature_flags == 1 | 4 | 16)
 
     # Entities, states and commands.
     entities, services = await client.list_entities_services()

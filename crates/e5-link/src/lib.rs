@@ -18,9 +18,9 @@ pub mod session;
 pub mod talk;
 pub mod wire;
 
-pub use device::{Command, Snapshot, VoiceEvent};
+pub use device::{Command, Snapshot, VoiceEvent, Wake};
 pub use key::LinkKey;
-pub use mic::{MicGate, OpenAudio};
+pub use mic::{Ear, LocalAudio, MicGate, OpenAudio, WakeGate};
 pub use server::{Fault, Server, Update};
-pub use session::{Identity, Session};
+pub use session::{Call, Identity, Session};
 pub use talk::{Talk, VoiceLink};

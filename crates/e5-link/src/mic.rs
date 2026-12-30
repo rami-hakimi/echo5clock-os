@@ -1,7 +1,11 @@
 //! The one door microphone audio has to pass.
 //!
 //! [`OpenAudio`] can only be made by [`MicGate::pass`], and only that type can be sent. So audio cannot
-//! leave unless the hardware mute was read as live for that very block and a person asked to talk.
+//! leave unless the hardware mute was read as live for that very block and a person asked to talk, by
+//! pressing the button or by saying the wake word.
+//!
+//! Listening for the wake word is a separate, inner door: [`WakeGate`] hands out [`LocalAudio`], which cannot
+//! be sent. What comes back is a single [`Woken`], which nothing else can make.
 
 use e5_hal::{MicState, PrivacyLatch};
 
@@ -36,6 +40,86 @@ pub enum Closed {
     MuteUnknown,
 }
 
+/// Audio for the wake-word detector only. There is no way to send it.
+pub struct LocalAudio<'a>(&'a [i16; BLOCK]);
+
+impl LocalAudio<'_> {
+    /// The samples.
+    pub fn samples(&self) -> &[i16; BLOCK] {
+        self.0
+    }
+}
+
+/// Recognises the wake word.
+pub trait Ear: Send {
+    /// Takes one block. True if the wake word has just been said.
+    fn hear(&mut self, audio: &LocalAudio) -> bool;
+    /// Forgets everything heard so far.
+    fn forget(&mut self);
+    /// The wake word.
+    fn phrase(&self) -> &str;
+    /// Languages it works for.
+    fn languages(&self) -> &[String];
+}
+
+/// Proof that the wake word was heard while the mute read as live. It cannot be created outside this module.
+#[derive(Debug)]
+pub struct Woken(());
+
+/// Lets the detector hear, and nothing else. Off until switched on.
+pub struct WakeGate {
+    ear: Box<dyn Ear>,
+    on: bool,
+}
+
+impl std::fmt::Debug for WakeGate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "WakeGate({}, {})", self.ear.phrase(), if self.on { "on" } else { "off" })
+    }
+}
+
+impl WakeGate {
+    /// Puts a detector behind the gate.
+    pub fn new(ear: Box<dyn Ear>) -> Self {
+        Self { ear, on: false }
+    }
+
+    /// Switches it on or off.
+    pub fn set(&mut self, on: bool) {
+        if on != self.on {
+            self.on = on;
+            self.ear.forget();
+        }
+    }
+
+    /// Whether it is switched on.
+    pub fn is_on(&self) -> bool {
+        self.on
+    }
+
+    /// The detector.
+    pub fn ear(&self) -> &dyn Ear {
+        &*self.ear
+    }
+
+    /// Forgets what was heard, for example after a conversation.
+    pub fn forget(&mut self) {
+        self.ear.forget();
+    }
+
+    /// Lets the detector hear one block, reading the mute first. Sound from before a mute is forgotten.
+    pub fn hear(&mut self, latch: &mut dyn PrivacyLatch, block: &[i16; BLOCK]) -> Option<Woken> {
+        if !self.on {
+            return None;
+        }
+        if latch.state() != MicState::Live {
+            self.ear.forget();
+            return None;
+        }
+        self.ear.hear(&LocalAudio(block)).then_some(Woken(()))
+    }
+}
+
 /// Decides whether microphone audio may be used. Closed until a person opens it.
 #[derive(Debug, Default)]
 pub struct MicGate {
@@ -47,6 +131,12 @@ impl MicGate {
     ///
     /// Call this only for something done at the device, never for a network request.
     pub fn open_by_person(&mut self, latch: &mut dyn PrivacyLatch) -> Result<(), Closed> {
+        self.open = true;
+        self.check(latch)
+    }
+
+    /// The wake word was said. Refused unless the mute reads as live.
+    pub fn open_by_wake_word(&mut self, _: Woken, latch: &mut dyn PrivacyLatch) -> Result<(), Closed> {
         self.open = true;
         self.check(latch)
     }
@@ -82,7 +172,7 @@ impl MicGate {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use e5_hal::mock::MockControls;
 
@@ -104,6 +194,47 @@ mod tests {
             c.mic = MicState::Live;
             assert_eq!(gate.pass(&mut c, &block), Err(Closed::NotAsked), "unmuting does not resume");
         }
+    }
+
+    /// Fires at the third block it hears.
+    pub(crate) struct Third(pub usize);
+
+    impl Ear for Third {
+        fn hear(&mut self, _: &LocalAudio) -> bool {
+            self.0 += 1;
+            self.0 == 3
+        }
+        fn forget(&mut self) {
+            self.0 = 0;
+        }
+        fn phrase(&self) -> &str {
+            "Hello Clock"
+        }
+        fn languages(&self) -> &[String] {
+            &[]
+        }
+    }
+
+    #[test]
+    fn the_wake_word_is_only_heard_when_allowed() {
+        let (mut wake, mut c, block) = (WakeGate::new(Box::new(Third(0))), MockControls::default(), [1i16; BLOCK]);
+        assert!((0..9).all(|_| wake.hear(&mut c, &block).is_none()), "off at the start");
+        wake.set(true);
+        for state in [MicState::Muted, MicState::Unknown] {
+            wake.hear(&mut c, &block);
+            wake.hear(&mut c, &block);
+            c.mic = state;
+            assert!((0..9).all(|_| wake.hear(&mut c, &block).is_none()));
+            c.mic = MicState::Live;
+            assert!(wake.hear(&mut c, &block).is_none(), "the part before the mute is forgotten");
+            wake.forget();
+        }
+        wake.hear(&mut c, &block);
+        wake.hear(&mut c, &block);
+        let woken = wake.hear(&mut c, &block).unwrap();
+        // The mute goes on at the very last moment.
+        c.mic = MicState::Muted;
+        assert_eq!(MicGate::default().open_by_wake_word(woken, &mut c), Err(Closed::Muted));
     }
 
     #[test]

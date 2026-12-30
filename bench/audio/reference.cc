@@ -5,48 +5,15 @@
 //
 // See docs/audio.md for how to build it.
 
-#include <cstdint>
-#include <cstdio>
-#include <cstdlib>
 #include <memory>
 #include <string>
-#include <vector>
 
 #include <speex/speex_echo.h>
 #include <speex/speex_preprocess.h>
 #include <webrtc/modules/audio_processing/include/audio_processing.h>
 #include <webrtc/modules/interface/module_common_types.h>
 
-using Samples = std::vector<int16_t>;
-
-static Samples Load(const std::string& path) {
-  FILE* f = std::fopen(path.c_str(), "rb");
-  if (!f) std::exit((std::fprintf(stderr, "cannot read %s\n", path.c_str()), 1));
-  std::fseek(f, 0, SEEK_END);
-  Samples s((std::ftell(f) - 44) / 2);
-  std::fseek(f, 44, SEEK_SET);
-  if (std::fread(s.data(), 2, s.size(), f) != s.size()) std::exit(1);
-  std::fclose(f);
-  return s;
-}
-
-static void Save(const std::string& path, const Samples& s) {
-  FILE* f = std::fopen(path.c_str(), "wb");
-  if (!f) std::exit((std::fprintf(stderr, "cannot write %s\n", path.c_str()), 1));
-  const uint32_t bytes = s.size() * 2, head[] = {36 + bytes, 16, 16000, 32000};
-  const uint16_t kind[] = {1, 1}, size[] = {2, 16};
-  std::fwrite("RIFF", 1, 4, f);
-  std::fwrite(&head[0], 4, 1, f);
-  std::fwrite("WAVEfmt ", 1, 8, f);
-  std::fwrite(&head[1], 4, 1, f);
-  std::fwrite(kind, 2, 2, f);
-  std::fwrite(&head[2], 4, 2, f);
-  std::fwrite(size, 2, 2, f);
-  std::fwrite("data", 1, 4, f);
-  std::fwrite(&bytes, 4, 1, f);
-  std::fwrite(s.data(), 2, s.size(), f);
-  std::fclose(f);
-}
+#include "wav.h"
 
 static Samples Speex(const Samples& ref, const Samples& mic, bool clean) {
   const int hop = 256;
@@ -93,14 +60,8 @@ static Samples Webrtc(const Samples& ref, const Samples& mic) {
 
 int main(int argc, char** argv) {
   if (argc != 3) return std::fprintf(stderr, "reference speex|speex-clean|webrtc OUT\n"), 2;
-  const std::string what = argv[1], out = argv[2];
-  for (int i = 0;; i++) {
-    const std::string first = out + "/in/" + std::to_string(i) + "_far_mic.wav";
-    if (FILE* f = std::fopen(first.c_str(), "rb")) std::fclose(f); else break;
-    for (const char* name : {"far", "moved", "near", "both"}) {
-      const std::string id = std::to_string(i) + "_" + name;
-      const Samples ref = Load(out + "/in/" + id + "_ref.wav"), mic = Load(out + "/in/" + id + "_mic.wav");
-      Save(out + "/" + what + "/" + id + ".wav", what == "webrtc" ? Webrtc(ref, mic) : Speex(ref, mic, what == "speex-clean"));
-    }
-  }
+  const std::string what = argv[1];
+  return RunAll(argv[2], what, [&](const Samples& ref, const Samples& mic) {
+    return what == "webrtc" ? Webrtc(ref, mic) : Speex(ref, mic, what == "speex-clean");
+  });
 }
