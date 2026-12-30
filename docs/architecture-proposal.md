@@ -44,9 +44,9 @@ Evidence is in [phase-1-research.md](phase-1-research.md) and [echo64-audit.md](
 | Component | Recommendation | Why | Alternative |
 |---|---|---|---|
 | Services | **Rust**, provisional until gate G1 | No collector, memory-safe parsing, small binaries | Go: proven on this device |
-| DSP kernels | **C with NEON on 32-bit**; Rust on 64-bit | Stable Rust produced no NEON code for 32-bit ARM (Phase 2) | Assembly |
+| DSP kernels | **C with NEON on 32-bit**; Rust on 64-bit | Neither Rust nor plain C produced NEON code for 32-bit ARM (Phase 2B), so it has to be written by hand | Assembly |
 | Wake word | **microWakeWord** on TensorFlow Lite Micro (C++) | About 10% of a core against 75%; Apache-2.0 code and official models | openWakeWord: heavier, and its own models are non-commercial |
-| Echo cancellation | Compare **SpeexDSP** and **WebRTC AEC3** offline, then choose | Both BSD-type; decide on our recordings | Write our own later |
+| Echo cancellation | Our **Kalman canceller** for now; compare with **WebRTC AEC3** on recordings from the clock | Ours keeps speech best, WebRTC removes more echo; see [audio.md](audio.md) | SpeexDSP |
 | Kernel module | **C**, GPL-2.0-only | Required by the kernel | None |
 | Rescue init | Static Rust or C binary | `EM` had a shell init fail with no output | BusyBox script |
 | Root filesystem | **Buildroot**, read-only SquashFS | Small, reproducible, licence report built in | Alpine: quicker start, less control |
@@ -62,7 +62,8 @@ Everything we design ourselves on the device would be Rust.
 **If G1 fails, we use Go for services and C for audio.** The process boundaries stay the same.
 
 Phase 2 added evidence but did not settle G1; see the benchmark in the Phase 2 report. The memory allocator also
-matters: with musl's own one, Rust was slower than Go at making many small objects.
+matters: with musl's own one, Rust was slower than Go at making many small objects. Phase 2B added C and our real echo
+canceller: Rust and C are level on a PC. G1 stays open.
 
 ## 4. Kernel
 
@@ -146,7 +147,9 @@ HA speech, music, alarm -> mix and duck -> volume -> EQ -> limiter -> DL2 96 kHz
 ## 8. Security and privacy
 
 - Services run as separate users with only the device files they need. Only the updater can write system volumes.
-- Encrypted Home Assistant connection with a unique key per device.
+- Encrypted Home Assistant connection with a unique key per device. There is no unencrypted fallback.
+- Only a person at the device, or later the wake word, can open the microphone. The mute is read for every block.
+- Wi-Fi setup is protected by a random code on the display and closes after 10 minutes.
 - SSH off by default and key-only. No default password.
 - No cloud service, telemetry, ChatGPT or ElevenLabs.
 
@@ -175,8 +178,8 @@ HA speech, music, alarm -> mix and duck -> volume -> EQ -> limiter -> DL2 96 kHz
 
 | Phase | Work | Writes to device |
 |---|---|---|
-| 2 | Simulator, display renderer, alarms, update model, benchmarks (**done, for review**) | None |
-| 2b | Home Assistant protocol, Wi-Fi setup model, audio tests on recordings | None |
+| 2 | Simulator, display renderer, alarms, update model, benchmarks (**done**) | None |
+| 2b | Home Assistant protocol, Wi-Fi setup model, audio tests on recordings (**done, for review**) | None |
 | 3 | Look at the unit without unlocking: Fire OS version, case, test pads, serial log | None |
 | 3b | Unlock, then survey chips, volumes, RTC and memory | **Yes: boot, U-Boot and system volumes.** Separate approval |
 | 4 | Bring-up in slot B with Fire OS kept | `boot_b`, `userdata` |
@@ -184,7 +187,7 @@ HA speech, music, alarm -> mix and duck -> volume -> EQ -> limiter -> DL2 96 kHz
 | 6 | A/B release layout | System and boot volumes |
 | 7 | Mainline kernel, Bluetooth, music | To be decided |
 
-Phase 2b needs no hardware and is the recommended next step.
+Phase 3 and later need the owner's written approval.
 
 Repository layout:
 
@@ -194,8 +197,11 @@ crates/e5-time      calendar, time zones, trust in the time
 crates/e5-core      alarms, countdowns, panel behaviour, settings
 crates/e5-hal       hardware interfaces, chip detection, mocks
 crates/e5-update    signed manifests, A/B slots, simulated flash
+crates/e5-link      Home Assistant link, microphone gate, voice
+crates/e5-net       Wi-Fi logic, setup page, secrets, simulated radio
+crates/e5-audio     echo cancellation, noise reduction, level
 crates/e5-sim       desktop simulator
-bench/              Rust and Go comparison
+bench/              Rust, Go and C comparison; audio reference programs
 tools/              Python and PowerShell helpers for the PC
 docs/               research, decisions, provenance, reports
 kernel/, image/     later; kernel/ is GPL-2.0-only

@@ -2,6 +2,8 @@
 
 Date: 2026-12-30. Status: **finished.** Everything ran on a PC. No Echo was connected, unlocked or written to.
 
+Phase 2B followed; see [phase-2b-report.md](phase-2b-report.md).
+
 ## Result
 
 A desktop simulator runs the original clock code: time, alarms, countdowns, scrolling text, brightness, buttons, mute,

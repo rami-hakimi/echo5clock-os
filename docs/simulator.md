@@ -30,7 +30,7 @@ cargo build --release -p e5-sim
 
 | Action | Mouse | Key |
 |---|---|---|
-| Snooze an alarm, stop a timer, show a running timer | Dot button | Space |
+| Snooze an alarm, stop a timer, show a running timer, otherwise talk | Dot button | Space |
 | Stop an alarm | Hold the dot button 1.5 s | Hold Space |
 | Volume | + and - | Up, Down |
 | Microphone mute | X | M |
@@ -50,10 +50,26 @@ sync
 help
 ```
 
+## Network and Home Assistant
+
+```powershell
+target\release\e5-sim.exe --setup-page --home-assistant --state my-clock.txt
+```
+
+- Everything listens on this PC only (127.0.0.1). Wi-Fi is simulated: network `Home`, password `correct horse`.
+- **Setup page:** press **Wi-Fi setup** and open http://127.0.0.1:8053. On a real clock, hold both volume buttons.
+- **Home Assistant on this PC:** add the ESPHome integration with host 127.0.0.1 and port 6053. Type `key` in the terminal
+  for the encryption key. Home Assistant on another computer cannot reach the simulator, on purpose.
+- **Microphone:** a test tone, or `--microphone FILE.wav`. Your real microphone is never used.
+- With `--state`, passwords and the key are kept in `my-clock.txt.secrets`. Do not share that file.
+
+Commands for trouble: `wifi off`, `wifi internet off`, `wifi password new`, `link cut`, `link crash`. `help` lists all.
+
 ## Without a window
 
 ```powershell
 target\release\e5-sim.exe --script crates\e5-sim\scripts\tour.txt   # checked tour of all features
+target\release\e5-sim.exe --script crates\e5-sim\scripts\network.txt # network trouble
 target\release\e5-sim.exe --updates                                 # update and rollback cases
 ```
 
@@ -63,6 +79,8 @@ target\release\e5-sim.exe --updates                                 # update and
 python tools\check.py          # format, lints, tests
 python tools\check.py --arm    # also compile for 32- and 64-bit ARM
 ```
+
+`tools\ha_client_test.py` and `tools/ha_full_test.py` test against Home Assistant; each says at the top how to run it.
 
 The ARM check needs these once:
 `rustup target add armv7-unknown-linux-musleabihf aarch64-unknown-linux-musl`.

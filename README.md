@@ -21,7 +21,9 @@ powershell -ExecutionPolicy Bypass -File tools\run-simulator.ps1
 
 | Document | Content |
 |---|---|
-| [Phase 2 report](docs/phase-2-report.md) | What works, test results, limits |
+| [Phase 2B report](docs/phase-2b-report.md) | Home Assistant, Wi-Fi, audio: results, limits, how to review |
+| [Phase 2 report](docs/phase-2-report.md) | Clock, alarms, simulator, updates |
+| [Audio](docs/audio.md) | Echo cancellers compared |
 | [Architecture](docs/architecture-proposal.md) | Design and decisions |
 | [Hardware research](docs/phase-1-research.md) | What is known about the device, with sources |
 | [echo64 audit](docs/echo64-audit.md) | Review of a related project |
