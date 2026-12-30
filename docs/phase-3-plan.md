@@ -1,6 +1,7 @@
 # Phase 3 plan: look at the clock without changing it
 
-Status: **prepared, not approved, not started.** Nothing may be connected until the owner has filled in the form at the end.
+Status: **step 1 is ready for the owner to do. Steps 2 to 4 are not approved.** Nothing may be connected or opened. The form is at
+the end.
 
 ## Goal
 
@@ -29,6 +30,23 @@ read memory, volumes or the slot record: a locked clock does not show them.
 
 The way the number is decoded was worked out from 12 examples [I]. An unlisted build means its low-level firmware is
 unknown, and unlocking must wait.
+
+**Step 1 sheet.** Fill it in and send it. Do not write down the serial number, the MAC address, the Wi-Fi name or your account.
+
+```
+Model on the underside (C4E8S3 or other):
+Bought new / used:
+Ever unlocked or changed, as far as you know:   yes / no / unknown
+Ever set up with an Amazon account:             yes / no / unknown
+On Wi-Fi now:                                   yes / no
+If not, when last, roughly:
+Fire OS number from the Alexa app:              (leave empty if the clock is offline)
+Date read:
+```
+
+- "Unlocked before" matters: a used clock may not be stock.
+- If the app shows no number, stop there. Do not reset, set up again or update the clock to get one.
+- The app's About page also shows the serial number. Do not send a screenshot of it.
 
 **STOP.** Report the result. Steps 2 to 4 need the case foot removed and are approved separately.
 

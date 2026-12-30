@@ -181,7 +181,7 @@ HA speech, music, alarm -> mix and duck -> volume -> EQ -> limiter -> DL2 96 kHz
 |---|---|---|
 | 2 | Simulator, display renderer, alarms, update model, benchmarks (**done**) | None |
 | 2b | Home Assistant protocol, Wi-Fi setup model, audio tests on recordings (**provisionally accepted**) | None |
-| 2c | Wake word, discovery, full voice test, recovery research, diagnostics (**done, for review**) | None |
+| 2c | Wake word, discovery, full voice test, recovery research, diagnostics (**provisionally accepted**) | None |
 | 3 | Look at the unit without unlocking: Fire OS version, case, test pads, serial log | None |
 | 3b | Unlock, then survey chips, volumes, RTC and memory | **Yes: boot, U-Boot and system volumes.** Separate approval |
 | 4 | Bring-up in slot B with Fire OS kept | `boot_b`, `userdata` |

@@ -23,7 +23,7 @@ powershell -ExecutionPolicy Bypass -File tools\run-simulator.ps1
 |---|---|
 | [Roadmap](docs/roadmap.md) | Phases, state and open questions |
 | [Phase 2C report](docs/phase-2c-report.md) | Wake word, discovery, full voice test: results and limits |
-| [Phase 3 plan](docs/phase-3-plan.md) | Looking at the clock without changing it. Not approved yet |
+| [Phase 3 plan](docs/phase-3-plan.md) | Looking at the clock without changing it. Step 1 is ready, the rest is not approved |
 | [Recovery](docs/recovery.md) | What is known about rollback and repair |
 | [Wake word](docs/wake-word.md) | Local detection, privacy, measurements |
 | [Phase 2B report](docs/phase-2b-report.md) | Home Assistant, Wi-Fi, audio: results, limits, how to review |

@@ -72,8 +72,9 @@ with test-pad access, until design 2 is proven.
 
 Without a device:
 
-1. Ask an owner who already has a backup for eight bytes: 0x360 to 0x367 of `misc.bin`. They hold no private data. `6f` would mean
-   tries are being counted, `7f` that they are not.
+1. Ask owners who already have a backup for two bytes of the slot record, 0x365 and 0x366. A draft waits for the owner's review.
+   All their bits have a known meaning [S], so they hold nothing private. The meaning of 0x367 is unknown: do not ask for it. **It cannot settle the question**: `GFB` rewrites the record before it makes the backup (`GFB` cheesecake.py:322-338), so
+   backups do not show the factory state. It can show whether tries are counted.
 2. Study the U-Boot in an update file outside this repository.
 
 With an unlocked unit, **each step approved separately**, least risky first:

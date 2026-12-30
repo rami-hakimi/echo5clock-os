@@ -12,9 +12,9 @@ Rules for every contributor, human or AI. `CLAUDE.md` imports this file; keep th
 
 ## Current phase
 
-**Phase 2C: wake word, discovery, voice tests and preparation of Phase 3, on a PC only.** Requested by the owner on
-2026-12-30, with the provisional acceptance of Phase 2B. **Phase 3 (looking at a clock without changing it) is prepared but
-not approved**; see `docs/phase-3-plan.md`.
+**Preparation of Phase 3, step 1, on a PC only.** Requested by the owner on 2026-12-30, with the provisional acceptance of
+Phase 2C. Step 1 is the owner looking at the clock and its Fire OS number, without tools; see `docs/phase-3-plan.md`.
+**Steps 2 to 4 are not approved.**
 
 Allowed: original code in this repository, tests, benchmarks, ARM compilation, emulation, simulated hardware and
 networks, and test recordings. Finished milestones are committed and pushed; see "Git and publication".
@@ -22,7 +22,7 @@ networks, and test recordings. Finished milestones are committed and pushed; see
 Not allowed until the owner approves a later phase in writing:
 
 - Connecting to, testing on, unlocking or writing to any hardware.
-- Any step of `docs/phase-3-plan.md`. Each needs the filled-in approval form.
+- Any step of `docs/phase-3-plan.md`. Each needs the filled-in approval form. The clock is not opened.
 - Any executable code that can write to a device, even if unused. Update storage is simulated only.
 - Stable firmware releases. These always need the owner's explicit approval.
 
@@ -78,7 +78,8 @@ Decided by the owner on 2026-12-30. Reasons are in `docs/architecture-proposal.m
 
 - Rust for userspace services, **provisional** until the benchmark against Go has run on the device.
 - C for kernel components, Python for host tools.
-- WebRTC AEC3 is approved for evaluation only. Shipping it needs approval.
+- WebRTC AEC3 is approved for evaluation only. Shipping it needs approval. Both echo cancellers, ours and AEC3, stay
+  under evaluation until they have been measured on the device.
 - First hardware bring-up on Amazon's Linux 5.4.86. 64-bit mainline Linux is studied separately.
 - Fire OS stays during early hardware work. Removing it needs separate approval, after restore and rollback
   have been validated.
@@ -93,7 +94,9 @@ Decided by the owner on 2026-12-30. Reasons are in `docs/architecture-proposal.m
 
 ## Privacy
 
-- The wake word is detected on the clock, is off by default, and is switched on only at the clock.
+- The wake word is detected on the clock and is off by default. It is switched on only at the clock or on its own setup
+  page, which can be opened only at the clock. Nothing on the network, Home Assistant included, can switch it on.
+- "Okay Nabu" is the recommended wake word. No model is in this repository.
 - Diagnostic tools read captured files only, and remove identifiers before reporting.
 - Never commit serial numbers, MAC addresses, Wi-Fi credentials, keys, `idme` data, room audio or device
   backups. Redact logs before adding them.

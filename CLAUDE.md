@@ -4,7 +4,7 @@
 
 The rules above are authoritative. Notes specific to Claude Code:
 
-- Current phase: 2C, on a PC only. Phase 3 is prepared, not approved. Stop for the owner's explicit approval before anything
+- Current phase: preparing Phase 3, step 1, on a PC only. Steps 2 to 4 are not approved. Stop for the owner's explicit approval before anything
   that involves physical hardware.
 - Commit and push each finished, tested milestone, following "Git and publication" in `AGENTS.md`. Never
   force-push, and never publish a stable firmware release without the owner's explicit approval.
