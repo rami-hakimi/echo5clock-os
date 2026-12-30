@@ -1,0 +1,68 @@
+# Running the simulator on Windows
+
+The simulator runs the real clock code on simulated hardware. It cannot reach or change an Echo.
+
+## Start it
+
+If `target\release\e5-sim.exe` exists, no installation is needed. In PowerShell, from the project folder:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\run-simulator.ps1
+```
+
+This uses your PC's time and time zone. Add `--state my-clock.txt` to keep alarms between runs, or `--cold` to start as
+if after a power cut.
+
+## Build it
+
+1. Install Rust from https://rustup.rs. If the installer mentions Visual Studio C++ tools, you can skip them.
+2. In the project folder, use the GNU toolchain, which brings its own linker:
+
+```powershell
+rustup toolchain install 1.101.0-x86_64-pc-windows-gnu --component clippy,rustfmt
+$env:RUSTUP_TOOLCHAIN = "1.101.0-x86_64-pc-windows-gnu"
+cargo build --release -p e5-sim
+```
+
+`link.exe failed` means the Microsoft toolchain was used without its linker: set `RUSTUP_TOOLCHAIN` as above.
+
+## Use it
+
+| Action | Mouse | Key |
+|---|---|---|
+| Snooze an alarm, stop a timer, show a running timer | Dot button | Space |
+| Stop an alarm | Hold the dot button 1.5 s | Hold Space |
+| Volume | + and - | Up, Down |
+| Microphone mute | X | M |
+| Quit | Close the window | Esc |
+
+The boxes at the bottom add alarms and timers, change the light, cut the power, speed up time and fit other hardware.
+**No sound is played.** "Sound wanted" shows when the clock would like to.
+
+You can also type commands in the terminal while the window is open:
+
+```
+alarm 07:30 weekdays
+timer 5m
+message Dinner is ready
+powercut 10m
+sync
+help
+```
+
+## Without a window
+
+```powershell
+target\release\e5-sim.exe --script crates\e5-sim\scripts\tour.txt   # checked tour of all features
+target\release\e5-sim.exe --updates                                 # update and rollback cases
+```
+
+## Run the checks
+
+```powershell
+python tools\check.py          # format, lints, tests
+python tools\check.py --arm    # also compile for 32- and 64-bit ARM
+```
+
+The ARM check needs these once:
+`rustup target add armv7-unknown-linux-musleabihf aarch64-unknown-linux-musl`.
