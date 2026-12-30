@@ -30,7 +30,7 @@ All measurements are **other people's**; we have not touched hardware. Source ke
 | Part | Finding | Evidence |
 |---|---|---|
 | SoC | MediaTek MT8519, 4x Cortex-A55, 0.6-1.8 GHz | [F] `T5` MT8519 device tree; [S] `E64` |
-| RAM | 512 MiB fitted; 467 MiB visible to Linux on a cannoli | [S] `EDA` PLAN.md:5911; not yet read on a cheesecake |
+| RAM | 512 MiB fitted; 477,968 kB (467 MiB) visible to Linux | [M] two owners' logs, `T5D` issue 124 |
 | Storage | SPI-NAND, 512 MiB class, 256 KiB erase blocks, UBI. No eMMC, no GPT | [S] `EDA` PLAN.md:5910; [F] `T5` |
 | Wi-Fi / Bluetooth | MediaTek MT7663 family on SDIO | [M] owner report, `CK` issue 1 |
 | Microphones | Three, in an L with 22.5 mm legs. The fourth ADC input is unwired | [S] `T5` device_cannoli.go, geometry_cannoli.go |
@@ -39,7 +39,8 @@ All measurements are **other people's**; we have not touched hardware. Source ke
 | Temperature | TMP108 at 0x4b | [F] `EDA` issue 253 |
 | Accelerometer | Mentioned by `E64` as "not wired" for tap-to-snooze. Part and address unknown | [?] |
 | USB | None on the case; 3x3 test pads under the rubber foot | [M] |
-| UART | TX on test pad 2 | [M] `EDA` issue 253 |
+| UART | TX on test pad 2, 921600 baud. Voltage unknown. The stock kernel does not print there | [M] `EDA` issue 253, `T5D` issue 124 |
+| Watchdog | Restarts after 31 s | [M] `T5D` issue 124 |
 
 ### 2.2 Parts that vary
 
@@ -55,6 +56,7 @@ Combinations reported by owners [M]:
 | Amp | ADC | Ring | Display | Reports |
 |---|---|---|---|---|
 | MAX98396 | AK5704 | LP5036 | AW21036 | graetzu, taqee, KoloTim, NoLiMiTxo unit 1 |
+| MAX98396 | TLV320ADC5140 | LP5036 | AW21036 | `T5D` issue 124, unit 2 |
 | TAS2764 | AK5704 | LP5036 | AW21036 | xSzamanx |
 | TAS2764 | AK5704 | IS31FL3246 | AW21036 | NoLiMiTxo unit 2 |
 | TAS2764 | TLV320ADC5140 | IS31FL3246 | 3x LP5036 | ezfrag2021 |
@@ -105,7 +107,7 @@ tuning files are Amazon's. Without them `T5` plays flat with "nothing holding th
 ```
 BL2 (brhgptlk_0..3)      USB 0e8d:2000 answers for under a second after power-on
   -> TEE, SCP, MCUPM     versions checked against the eFuse
-  -> U-Boot 2019.04      AArch64; uboot_a / uboot_b; picks a slot; Volume Up hook once unlocked
+  -> U-Boot 2019.04      AArch64; uboot_a / uboot_b; picks a slot; Volume Up works only after an unlock
   -> boot_a / boot_b     signed FIT: kernel + device tree + ramdisk
   -> userspace
 ```
@@ -170,10 +172,12 @@ Fire OS. Nobody has reported doing this on a cheesecake.
 | Level | Method | Evidence |
 |---|---|---|
 | 0 | First-stage bootloader (BL2) USB loader over the test pads, using `GFB` | [M] unlock works |
-| 1 | Volume Up at power-on selects the other slot | [M] |
+| 1 | Volume Up at power-on starts `boot_b`. **Only after `GFB` has changed `uboot_a`; nothing on a stock clock** | [M/F] |
 | 2 | Rescue ramdisk with USB console and SSH | [M] |
-| 3 | Automatic return to a previous version | Not found on a Dot 5. `EDA` and `EM` do it on other Echos; `E64` does not |
+| 3 | Automatic return to a previous version | Root filesystem only: `CK` and `T5D`. For boot images **unresolved** |
 | 4 | Restore stock Fire OS | one owner, reported by `EDA`; `GFB` still lists it as never run |
+
+Corrected after further research; details and sources are in [recovery.md](recovery.md).
 
 Level 0 survives a bad system image only while the first-stage bootloader is intact. This is why the project rules
 forbid writing it.
@@ -294,7 +298,7 @@ beamforming later, for wake detection only, if our own recordings justify it.
 1. Fire OS build and low-level firmware version, before anything else.
 2. The four chip variants.
 3. RAM, free space, and every volume's size and number.
-4. Whether `/dev/rtc0` exists and keeps time without power (section 14), and accelerometer presence.
+4. Whether `/dev/rtc0` keeps time without power (section 14), and accelerometer presence.
 5. How U-Boot treats the slot record and tries counter.
 6. Microphone levels and echo path in the clock enclosure.
 7. Speaker response and safe limits.
@@ -316,7 +320,7 @@ beamforming later, for wake detection only, if our own recordings justify it.
 |---|---|
 | The clock model's kernel has RTC support, but every I2C and SPI clock chip driver is off | [F] `EDA` devices/cheesecake/kconfig:3825 onward |
 | The MediaTek PMIC family that usually carries an RTC (`MFD_MT6397`) is off | [F] same file, line 2862 |
-| One RTC driver is on: `CONFIG_RTC_DRV_GPT`, by its name based on a timer inside the processor | [F] same file, line 1814; what it does is [I] |
+| One RTC driver is on: `CONFIG_RTC_DRV_GPT`. Two clocks log it as `rtc0`, on a timer inside the processor | [F] same file, line 1814; [M] `T5D` issue 124 |
 | A processor timer would stop when power is removed | [I] |
 | The kernel does not set its clock from an RTC at start (`RTC_HCTOSYS` off) | [F] same file, line 3827 |
 | The cheesecake port notes that the clock starts in 1970 and waits for a time server | [F] `CK` rootfs-cheesecake boot.sh:424 |

@@ -89,6 +89,7 @@ def main():
     run("lints", "cargo", "clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings")
     run("lints without window", "cargo", "clippy", "-p", "e5-sim", "--no-default-features", "--", "-D", "warnings")
     print(f"ok   {count(run('tests', 'cargo', 'test', '--workspace', '--locked'))} tests passed on this PC")
+    run("tests of the diagnostic tool", sys.executable, "tools/diagnose_test.py")
     if args.arm or args.qemu:
         for target in ARM:
             arm(target, args.qemu)
