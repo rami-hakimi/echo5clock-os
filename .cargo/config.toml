@@ -1,0 +1,14 @@
+# Static Linux binaries for both ARM modes, linked with the linker that comes with Rust, so that no
+# cross-compiler is needed. The CPU is a Cortex-A55 (docs/phase-1-research.md, section 2.1).
+[target.armv7-unknown-linux-musleabihf]
+linker = "rust-lld"
+rustflags = ["-C", "link-self-contained=yes", "-C", "target-cpu=cortex-a55"]
+
+[target.aarch64-unknown-linux-musl]
+linker = "rust-lld"
+rustflags = ["-C", "link-self-contained=yes", "-C", "target-cpu=cortex-a55"]
+
+# For running the Rust and Go comparison under Linux on a PC.
+[target.x86_64-unknown-linux-musl]
+linker = "rust-lld"
+rustflags = ["-C", "link-self-contained=yes"]

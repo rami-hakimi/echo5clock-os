@@ -1,0 +1,57 @@
+# A tour of the clock. Every "expect" is checked, so this file is also a test.
+time 2026-01-05 06:58
+expect time 06:58
+show
+
+# An alarm rings, is snoozed for nine minutes, rings again and is stopped.
+alarm 07:00 weekdays
+advance 2m
+expect ringing
+press action
+expect quiet
+advance 9m
+expect ringing
+hold action
+expect quiet
+
+# A countdown. The last minute is shown.
+timer 90
+advance 45
+show
+advance 46
+expect ringing
+press action
+expect quiet
+
+# Text runs through the display.
+message Good morning
+advance 1
+show
+advance 10
+
+# After a power cut the time is unknown until something supplies it. Alarms are kept.
+powercut 5m
+expect unknown
+show
+sync
+expect time 07:15
+alarms
+
+# An alarm due during a short cut rings late; one long past is only reported.
+alarm 07:20
+advance 1m
+powercut 5m
+sync
+advance 1
+expect ringing
+hold action
+
+# Hardware that is not recognised is left alone.
+board unknown
+expect dark
+board common
+sync
+advance 1
+light 1
+advance 10
+show

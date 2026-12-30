@@ -1,0 +1,15 @@
+[package]
+name = "e5-display"
+description = "Clock renderer, pixel font and LED mapping for the 21x5 display"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+

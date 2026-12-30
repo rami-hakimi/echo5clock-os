@@ -1,0 +1,17 @@
+[package]
+name = "e5-core"
+description = "Alarms, countdowns and the panel state machine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+e5-display.workspace = true
+e5-time.workspace = true
+e5-hal.workspace = true

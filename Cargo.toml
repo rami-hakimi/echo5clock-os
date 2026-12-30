@@ -1,0 +1,39 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "bench/rust"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "Apache-2.0"
+repository = "https://github.com/rami-hakimi/echo5clock-os"
+publish = false
+
+[workspace.dependencies]
+e5-display = { path = "crates/e5-display" }
+e5-time = { path = "crates/e5-time" }
+e5-core = { path = "crates/e5-core" }
+e5-hal = { path = "crates/e5-hal" }
+e5-update = { path = "crates/e5-update" }
+# Third-party. Reasons and licences: docs/provenance.md.
+ed25519-dalek = { version = "=3.0.0", default-features = false }
+sha2 = { version = "=0.11.1", default-features = false }
+minifb = { version = "=0.29.1", default-features = false }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# Checks stay on; a little optimising makes the long-running tests several times faster.
+[profile.dev]
+opt-level = 1
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
